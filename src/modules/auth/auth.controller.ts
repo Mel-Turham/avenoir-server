@@ -8,6 +8,7 @@ import type {
 } from "@/modules/auth/auth.schema";
 import {
   refreshSessionService,
+  revokeSessionByToken,
   signInService,
   signUpService,
   verifyEmailService,
@@ -82,7 +83,12 @@ export const resendVerificationEmailController = (
   });
 };
 
-export const signOutController = (_req: Request, res: Response) => {
+export const signOutController = async (req: Request, res: Response) => {
+  const token: unknown = req.cookies?.[REFRESH_COOKIE];
+  if (typeof token === "string" && token) {
+    await revokeSessionByToken(token);
+  }
+  clearRefreshCookie(res);
   return res.status(204).send();
 };
 
