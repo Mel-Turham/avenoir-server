@@ -41,10 +41,10 @@ router.post(
   validate({ body: verifyEmailSchema }),
   verifyEmailController,
 );
+router.post("/refresh-token", refreshTokenController);
+router.post("/signout", signOutController);
 router.post("/request-reset-password", requestResetPasswordController);
 router.post("/resend-verification-email", resendVerificationEmailController);
-router.post("/signout", signOutController);
-router.post("/refresh-token", refreshTokenController);
 router.post("/reset-password", resetPasswordController);
 
 export default router;
