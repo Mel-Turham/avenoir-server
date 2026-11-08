@@ -25,8 +25,8 @@ const router = Router();
 
 router.post(
   "/signin",
-  signInLimiter,
   validate({ body: signInSchema }),
+  signInLimiter,
   signInController,
 );
 router.post(

@@ -164,9 +164,9 @@ export const verifyEmailService = async (token: string, meta: SessionMeta) => {
 
 const INVALID_CREDENTIALS = "Email ou mot de passe incorrect";
 
-let dymmyHash: Promise<string> | undefined;
+let dummyHash: Promise<string> | undefined;
 
-const getDummyHash = () => (dymmyHash ??= hashPassword("dymmy-password"));
+const getDummyHash = () => (dummyHash ??= hashPassword("dymmy-password"));
 
 export const signInService = async (input: SignInInput, meta: SessionMeta) => {
   const user = await db.query.users.findFirst({
