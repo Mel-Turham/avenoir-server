@@ -4,15 +4,58 @@ import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { emailVerificationTokens, sessions, users } from "@/models";
 import { REFRESH_TTL_MS } from "@/modules/auth/auth.constant";
-import type { SignUpInput } from "@/modules/auth/auth.schema";
+import type { SignInInput, SignUpInput } from "@/modules/auth/auth.schema";
 import {
   generateToken,
   hashPassword,
   hashToken,
   sendVerificationEmail,
   signAccessToken,
+  verifyPassword,
 } from "@/utils";
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type SessionMeta = {
+  userAgent?: string;
+  ip?: string;
+};
+
+export const toPublicUser = (user: typeof users.$inferSelect) => {
+  return {
+    id: user.id,
+    email: user.email,
+    emailVerified: user.emailVerified,
+    name: user.name,
+    username: user.username,
+    userAvatar: user.userAvatar,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+};
+
+// creation de la session
+
+const createSession = async (
+  tx: typeof db | Tx,
+  userId: string,
+  meta: SessionMeta,
+) => {
+  const refreshToken = generateToken();
+  await tx.insert(sessions).values({
+    userId,
+    refreshTokenHash: hashToken(refreshToken),
+    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+    userAgent: meta.userAgent,
+    ip: meta.ip,
+  });
+  const accessToken = await signAccessToken(userId);
+  return {
+    accessToken,
+    refreshToken,
+  };
+};
+
+// création d'un utilisateur
 export const signUpService = async (input: SignUpInput) => {
   const existing = await db.query.users.findFirst({
     where: eq(users.email, input.email),
@@ -48,13 +91,14 @@ export const signUpService = async (input: SignUpInput) => {
   });
 
   await sendVerificationEmail(user.email, token).catch((err) => {
-    logger.error({ err }, "Failed to send verification email");
+    logger.error({ err }, "Erreur lors de l'envoi du mail de vérification");
   });
   return user;
 };
 
+// création d'un token de vérification
 export const createVerificationToken = async (
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  tx: typeof db | Tx,
   userId: string,
 ) => {
   const token = generateToken();
@@ -66,11 +110,7 @@ export const createVerificationToken = async (
   return token;
 };
 
-type SessionMeta = {
-  userAgent?: string;
-  ip?: string;
-};
-
+//  vérification de l'email
 export const verifyEmailService = async (token: string, meta: SessionMeta) => {
   return db.transaction(async (tx) => {
     const [consumed] = await tx
@@ -106,15 +146,11 @@ export const verifyEmailService = async (token: string, meta: SessionMeta) => {
 
     if (!user) throw new HttpError(404, "Utilisateur non trouvé");
 
-    const refreshToken = generateToken();
-    await tx.insert(sessions).values({
-      userId: user.id,
-      refreshTokenHash: hashToken(refreshToken),
-      expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
-      userAgent: meta.userAgent,
-      ip: meta.ip,
-    });
-    const accessToken = await signAccessToken(user.id);
+    const { accessToken, refreshToken } = await createSession(
+      tx,
+      user.id,
+      meta,
+    );
 
     return {
       user,
@@ -122,4 +158,35 @@ export const verifyEmailService = async (token: string, meta: SessionMeta) => {
       refreshToken,
     };
   });
+};
+
+// connexion de l'utilisateur
+
+const INVALID_CREDENTIALS = "Email ou mot de passe incorrect";
+
+let dymmyHash: Promise<string> | undefined;
+
+const getDummyHash = () => (dymmyHash ??= hashPassword("dymmy-password"));
+
+export const signInService = async (input: SignInInput, meta: SessionMeta) => {
+  const user = await db.query.users.findFirst({
+    where: eq(users.email, input.email),
+  });
+
+  const hash = user?.passwordHash ?? (await getDummyHash());
+
+  const isValid = await verifyPassword(input.password, hash);
+
+  if (!user?.passwordHash || !isValid)
+    throw new HttpError(401, INVALID_CREDENTIALS);
+
+  if (!user.emailVerified) throw new HttpError(403, "Email non vérifié");
+
+  const { accessToken, refreshToken } = await createSession(db, user.id, meta);
+
+  return {
+    user: toPublicUser(user),
+    accessToken,
+    refreshToken,
+  };
 };

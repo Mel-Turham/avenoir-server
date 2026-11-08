@@ -1,7 +1,15 @@
 import type { Request, Response } from "express";
 import { sendSuccessResponse } from "@/lib/api-response";
-import type { SignUpInput, VerifyEmailInput } from "@/modules/auth/auth.schema";
-import { signUpService, verifyEmailService } from "@/modules/auth/auth.service";
+import type {
+  SignInInput,
+  SignUpInput,
+  VerifyEmailInput,
+} from "@/modules/auth/auth.schema";
+import {
+  signInService,
+  signUpService,
+  verifyEmailService,
+} from "@/modules/auth/auth.service";
 import { setRefreshCookie } from "@/utils/cookies";
 
 export const signUpController = async (
@@ -27,18 +35,24 @@ export const verifyEmailController = async (
   return sendSuccessResponse(res, { user, accessToken });
 };
 
+export const signInController = async (
+  req: Request<unknown, unknown, SignInInput>,
+  res: Response,
+) => {
+  const { user, accessToken, refreshToken } = await signInService(req.body, {
+    userAgent: req.get("user-agent"),
+    ip: req.ip,
+  });
+  setRefreshCookie(res, refreshToken);
+  return sendSuccessResponse(res, { user, accessToken });
+};
+
 export const resendVerificationEmailController = (
   _req: Request,
   res: Response,
 ) => {
   return res.status(200).json({
     message: "Resend verification email request controller",
-  });
-};
-
-export const signInController = (_req: Request, res: Response) => {
-  return res.status(200).json({
-    message: "Sign in request controller",
   });
 };
 

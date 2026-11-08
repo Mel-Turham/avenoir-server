@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { emailLimiter, signUpLimiter } from "@/middlewares/rate-limit";
+import {
+  emailLimiter,
+  signInLimiter,
+  signUpLimiter,
+} from "@/middlewares/rate-limit";
 import { validate } from "@/middlewares/validate";
 import {
   refreshTokenController,
@@ -11,11 +15,20 @@ import {
   signUpController,
   verifyEmailController,
 } from "@/modules/auth/auth.controller";
-import { signUpSchema, verifyEmailSchema } from "@/modules/auth/auth.schema";
+import {
+  signInSchema,
+  signUpSchema,
+  verifyEmailSchema,
+} from "@/modules/auth/auth.schema";
 
 const router = Router();
 
-router.post("/signin", signInController);
+router.post(
+  "/signin",
+  signInLimiter,
+  validate({ body: signInSchema }),
+  signInController,
+);
 router.post(
   "/signup",
   signUpLimiter,
