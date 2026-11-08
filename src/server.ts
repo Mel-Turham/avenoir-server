@@ -5,7 +5,6 @@ import { logger } from "@/lib/logger";
 
 const server = app.listen(env.PORT, () => {
   logger.info(`Server running at http://localhost:${env.PORT}`);
-  logger.info(`Health endpoint: http://localhost:${env.PORT}/api/v1/health`);
 });
 
 const shutdown = (signal: string) => {

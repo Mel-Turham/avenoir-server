@@ -25,6 +25,11 @@ const envSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().default(100),
 
   TRUST_PROXY: z.coerce.number().default(0),
+
+  JWT_ACCESS_TOKEN_SECRET: z.string(),
+  JWT_REFRESH_TOKEN_SECRET: z.string(),
+  JWT_ACCESS_TOKEN_EXPIRES_IN: z.string().default("15m"),
+  JWT_REFRESH_TOKEN_EXPIRES_IN: z.string().default("7d"),
 });
 
 const parsed = envSchema.safeParse(process.env);
