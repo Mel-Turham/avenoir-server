@@ -220,7 +220,7 @@ const handlePossibleReuse = async (refreshToken: string) => {
 
   if (Date.now() - session.revokedAt.getTime() < REUSE_GRACE_MS) return;
 
-  await revokeAllUserSessions(refreshToken);
+  await revokeAllUserSessions(session.userId);
 };
 
 export const refreshSessionService = async (
