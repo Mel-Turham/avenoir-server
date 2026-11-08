@@ -1,4 +1,5 @@
 import compression from "compression";
+import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { json, urlencoded } from "express";
 import helmet from "helmet";
@@ -19,7 +20,9 @@ app.use(cors(corsOptions));
 app.use(helmet());
 app.use(compression());
 app.use(json({ limit: "10kb" }));
+
 app.use(urlencoded({ extended: true, limit: "10kb" }));
+app.use(cookieParser());
 
 app.use("/api/v1", router);
 

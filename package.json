@@ -21,6 +21,7 @@
   "devDependencies": {
     "@types/bun": "latest",
     "@types/compression": "^1.8.1",
+    "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "drizzle-kit": "^0.31.11",
@@ -32,6 +33,7 @@
   "dependencies": {
     "argon2": "^0.45.2",
     "compression": "^1.8.2",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^18.0.9",
     "drizzle-orm": "^0.45.4",

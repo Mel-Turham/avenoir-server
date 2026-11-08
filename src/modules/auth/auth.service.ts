@@ -3,7 +3,7 @@ import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { emailVerificationTokens, sessions, users } from "@/models";
-import { REFRESH_TTL_MS } from "@/modules/auth/auth.constant";
+import { REFRESH_TTL_MS, REUSE_GRACE_MS } from "@/modules/auth/auth.constant";
 import type { SignInInput, SignUpInput } from "@/modules/auth/auth.schema";
 import {
   generateToken,
@@ -189,4 +189,76 @@ export const signInService = async (input: SignInInput, meta: SessionMeta) => {
     accessToken,
     refreshToken,
   };
+};
+
+// REFRESH TOKEN
+
+export const revokeAllUserSessions = (userId: string) =>
+  db
+    .update(sessions)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+
+export const revokeSessionByToken = (refreshToken: string) =>
+  db
+    .update(sessions)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(sessions.refreshTokenHash, hashToken(refreshToken)),
+        isNull(sessions.revokedAt),
+      ),
+    );
+
+const handlePossibleReuse = async (refreshToken: string) => {
+  const session = await db.query.sessions.findFirst({
+    where: eq(sessions.refreshTokenHash, hashToken(refreshToken)),
+    columns: { userId: true, revokedAt: true, expiresAt: true },
+  });
+
+  if (!session?.revokedAt || session.expiresAt < new Date()) return;
+
+  if (Date.now() - session.revokedAt.getTime() < REUSE_GRACE_MS) return;
+
+  await revokeAllUserSessions(refreshToken);
+};
+
+export const refreshSessionService = async (
+  refreshToken: string,
+  meta: SessionMeta,
+) => {
+  const result = await db.transaction(async (tx) => {
+    const [consumed] = await tx
+      .update(sessions)
+      .set({
+        revokedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sessions.refreshTokenHash, hashToken(refreshToken)),
+          isNull(sessions.revokedAt),
+          gt(sessions.expiresAt, new Date()),
+        ),
+      )
+      .returning({ userId: sessions.userId });
+
+    if (!consumed) return;
+    const user = await tx.query.users.findFirst({
+      where: eq(users.id, consumed.userId),
+    });
+    if (!user?.emailVerified) return null;
+
+    const tokens = await createSession(tx, user.id, meta);
+    return {
+      user: toPublicUser(user),
+      ...tokens,
+    };
+  });
+
+  if (!result) {
+    await handlePossibleReuse(refreshToken);
+    throw new HttpError(401, "Session invalide ou expirée");
+  }
+
+  return result;
 };
