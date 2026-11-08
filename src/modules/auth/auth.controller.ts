@@ -85,10 +85,14 @@ export const resendVerificationEmailController = (
 
 export const signOutController = async (req: Request, res: Response) => {
   const token: unknown = req.cookies?.[REFRESH_COOKIE];
-  if (typeof token === "string" && token) {
-    await revokeSessionByToken(token);
+
+  try {
+    if (typeof token === "string" && token) {
+      await revokeSessionByToken(token);
+    }
+  } finally {
+    clearRefreshCookie(res);
   }
-  clearRefreshCookie(res);
   return res.status(204).send();
 };
 
