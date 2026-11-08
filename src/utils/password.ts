@@ -25,6 +25,6 @@ export async function verifyPassword(
     return isVerified;
   } catch (error) {
     logger.error({ error }, "Failed to verify password");
-    throw error;
+    return false;
   }
 }
