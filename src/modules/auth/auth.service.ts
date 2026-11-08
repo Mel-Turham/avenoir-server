@@ -166,7 +166,7 @@ const INVALID_CREDENTIALS = "Email ou mot de passe incorrect";
 
 let dummyHash: Promise<string> | undefined;
 
-const getDummyHash = () => (dummyHash ??= hashPassword("dymmy-password"));
+const getDummyHash = () => (dummyHash ??= hashPassword("dummy-password"));
 
 export const signInService = async (input: SignInInput, meta: SessionMeta) => {
   const user = await db.query.users.findFirst({
