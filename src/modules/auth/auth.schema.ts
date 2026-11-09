@@ -62,3 +62,20 @@ export const resetPasswordSchema = z.strictObject({
   password: passwordSchema,
 });
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
+export const claimsSchema = z.object({
+  sub: z.string(),
+  email: z.string(),
+  email_verified: z.boolean(),
+  name: z.string().optional(),
+  picture: z.string().optional(),
+  nonce: z.string().optional(),
+});
+
+export const tokenResponseSchema = z.object({ id_token: z.string() });
+
+export const oauthCookieSchema = z.object({
+  state: z.string(),
+  codeVerifier: z.string(),
+  nonce: z.string(),
+});
