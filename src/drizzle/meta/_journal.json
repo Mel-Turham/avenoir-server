@@ -15,6 +15,13 @@
       "when": 1794109864208,
       "tag": "0001_pretty_red_hulk",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794169584696,
+      "tag": "0002_abnormal_agent_zero",
+      "breakpoints": true
     }
   ]
 }

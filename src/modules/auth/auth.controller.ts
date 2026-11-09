@@ -2,16 +2,24 @@ import type { Request, Response } from "express";
 import { sendSuccessResponse } from "@/lib/api-response";
 import { HttpError } from "@/lib/http-error";
 import type {
+  RequestResetPasswordInput,
+  ResendVerificationInput,
+  ResetPasswordInput,
   SignInInput,
   SignUpInput,
   VerifyEmailInput,
+  VerifyResetCodeInput,
 } from "@/modules/auth/auth.schema";
 import {
   refreshSessionService,
+  requestResetPasswordService,
+  resendVerificationEmailService,
+  resetPasswordService,
   revokeSessionByToken,
   signInService,
   signUpService,
   verifyEmailService,
+  verifyResetCodeService,
 } from "@/modules/auth/auth.service";
 import {
   clearRefreshCookie,
@@ -74,13 +82,12 @@ export const refreshTokenController = async (req: Request, res: Response) => {
     throw err;
   }
 };
-export const resendVerificationEmailController = (
-  _req: Request,
+export const resendVerificationEmailController = async (
+  req: Request<unknown, unknown, ResendVerificationInput>,
   res: Response,
 ) => {
-  return res.status(200).json({
-    message: "Resend verification email request controller",
-  });
+  await resendVerificationEmailService(req.body);
+  return sendSuccessResponse(res, { message: "Email de vérification envoyé" });
 };
 
 export const signOutController = async (req: Request, res: Response) => {
@@ -96,17 +103,28 @@ export const signOutController = async (req: Request, res: Response) => {
   return res.status(204).send();
 };
 
-export const requestResetPasswordController = (
-  _req: Request,
+export const requestResetPasswordController = async (
+  req: Request<unknown, unknown, RequestResetPasswordInput>,
   res: Response,
 ) => {
-  return res.status(200).json({
-    message: "Request reset password controller",
-  });
+  await requestResetPasswordService(req.body);
+  return sendSuccessResponse(res, { message: "Password reset request sent" });
 };
 
-export const resetPasswordController = (_req: Request, res: Response) => {
-  return res.status(200).json({
-    message: "Reset password controller",
+export const verifyResetCodeController = async (
+  req: Request<unknown, unknown, VerifyResetCodeInput>,
+  res: Response,
+) => {
+  const { resetToken } = await verifyResetCodeService(req.body);
+  return sendSuccessResponse(res, { resetToken });
+};
+
+export const resetPasswordController = async (
+  req: Request<unknown, unknown, ResetPasswordInput>,
+  res: Response,
+) => {
+  await resetPasswordService(req.body);
+  return sendSuccessResponse(res, {
+    message: "Mot de passe modifié. Vous pouvez vous connecter.",
   });
 };
