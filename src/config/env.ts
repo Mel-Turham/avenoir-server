@@ -30,6 +30,12 @@ const envSchema = z.object({
   JWT_ACCESS_TOKEN_EXPIRES_IN: z.string().default("15m"),
   JWT_REFRESH_TOKEN_EXPIRES_IN: z.string().default("7d"),
   OTP_SECRET: z.string(),
+  GOOGLE_CLIENT_ID: z.string(),
+  GOOGLE_CLIENT_SECRET: z.string(),
+  GOOGLE_REDIRECT_URI: z.url(),
+  GOOGLE_AUTH_URL: z.url(),
+  GOOGLE_TOKEN_URL: z.url(),
+  GOOGLE_JWKS_URL: z.url(),
 });
 
 const parsed = envSchema.safeParse(process.env);

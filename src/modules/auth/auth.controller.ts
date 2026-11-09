@@ -1,16 +1,22 @@
 import type { Request, Response } from "express";
+import type { z } from "zod";
+import { env, isProd } from "@/config/env";
 import { sendSuccessResponse } from "@/lib/api-response";
 import { HttpError } from "@/lib/http-error";
-import type {
-  RequestResetPasswordInput,
-  ResendVerificationInput,
-  ResetPasswordInput,
-  SignInInput,
-  SignUpInput,
-  VerifyEmailInput,
-  VerifyResetCodeInput,
+import { OAUTH_COOKIE, OAUTH_COOKIE_PATH } from "@/modules/auth/auth.constant";
+import {
+  oauthCookieSchema,
+  type RequestResetPasswordInput,
+  type ResendVerificationInput,
+  type ResetPasswordInput,
+  type SignInInput,
+  type SignUpInput,
+  type VerifyEmailInput,
+  type VerifyResetCodeInput,
 } from "@/modules/auth/auth.schema";
 import {
+  buildGoogleAuthUrl,
+  googleSignInService,
   refreshSessionService,
   requestResetPasswordService,
   resendVerificationEmailService,
@@ -22,10 +28,16 @@ import {
   verifyResetCodeService,
 } from "@/modules/auth/auth.service";
 import {
+  generateCodeChallenge,
+  generateCodeVerifier,
+  generateToken,
+} from "@/utils";
+import {
   clearRefreshCookie,
   REFRESH_COOKIE,
   setRefreshCookie,
 } from "@/utils/cookies";
+import { safeEqual } from "@/utils/otp";
 
 export const signUpController = async (
   req: Request<unknown, unknown, SignUpInput>,
@@ -127,4 +139,77 @@ export const resetPasswordController = async (
   return sendSuccessResponse(res, {
     message: "Mot de passe modifié. Vous pouvez vous connecter.",
   });
+};
+
+// AUTH GOOGLE CONTROLLERS
+export const googleRedirectController = async (
+  _req: Request,
+  res: Response,
+) => {
+  const state = generateToken();
+  const nonce = generateToken();
+  const codeVerifier = generateCodeVerifier();
+
+  res.cookie(OAUTH_COOKIE, JSON.stringify({ state, nonce, codeVerifier }), {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: "lax",
+    path: OAUTH_COOKIE_PATH,
+    maxAge: 10 * 60 * 1000,
+  });
+  res.redirect(
+    buildGoogleAuthUrl({
+      state,
+      nonce,
+      codeChallenge: generateCodeChallenge(codeVerifier),
+    }),
+  );
+};
+
+export const googleCallbackController = async (req: Request, res: Response) => {
+  const fail = (raison: string) => {
+    res.clearCookie(OAUTH_COOKIE, {
+      path: OAUTH_COOKIE_PATH,
+    });
+    return res.redirect(`${env.CORS_ORIGINS}/signin?error=${raison}`);
+  };
+
+  const { code, state, error } = req.query;
+  if (error) return fail("google_denied");
+  let stored: z.infer<typeof oauthCookieSchema>;
+
+  try {
+    stored = oauthCookieSchema.parse(JSON.parse(req.cookies?.[OAUTH_COOKIE]));
+  } catch {
+    return fail("google_expired");
+  }
+  if (
+    typeof code !== "string" ||
+    typeof state !== "string" ||
+    !safeEqual(state, stored.state)
+  ) {
+    return fail("google_invalid_state");
+  }
+
+  try {
+    const { refreshToken } = await googleSignInService(
+      {
+        code,
+        codeVerifier: stored.codeVerifier,
+        nonce: stored.nonce,
+      },
+      {
+        userAgent: req.get("user-agent"),
+        ip: req.ip,
+      },
+    );
+    res.clearCookie(OAUTH_COOKIE, {
+      path: OAUTH_COOKIE_PATH,
+    });
+    setRefreshCookie(res, refreshToken);
+    return res.redirect(`${env.CORS_ORIGINS}/auth/callback`);
+  } catch (error) {
+    req.log.error({ error }, "Google sign-in failed");
+    return fail("google_failed");
+  }
 };

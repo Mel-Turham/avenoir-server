@@ -9,6 +9,8 @@ import {
 } from "@/middlewares/rate-limit";
 import { validate } from "@/middlewares/validate";
 import {
+  googleCallbackController,
+  googleRedirectController,
   refreshTokenController,
   requestResetPasswordController,
   resendVerificationEmailController,
@@ -80,5 +82,7 @@ router.post(
 
 router.post("/refresh-token", refreshTokenController);
 router.post("/signout", signOutController);
+router.get("/google", tokenLimiter, googleRedirectController);
+router.get("/google/callback", tokenLimiter, googleCallbackController);
 
 export default router;

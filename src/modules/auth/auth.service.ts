@@ -1,5 +1,8 @@
+import { fetch } from "bun";
 import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import { db } from "@/config/db";
+import { env } from "@/config/env";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { emailVerificationTokens, sessions, users } from "@/models";
@@ -11,13 +14,15 @@ import {
   RESEND_COOLDOWN_MS,
   REUSE_GRACE_MS,
 } from "@/modules/auth/auth.constant";
-import type {
-  RequestResetPasswordInput,
-  ResendVerificationInput,
-  ResetPasswordInput,
-  SignInInput,
-  SignUpInput,
-  VerifyResetCodeInput,
+import {
+  claimsSchema,
+  type RequestResetPasswordInput,
+  type ResendVerificationInput,
+  type ResetPasswordInput,
+  type SignInInput,
+  type SignUpInput,
+  tokenResponseSchema,
+  type VerifyResetCodeInput,
 } from "@/modules/auth/auth.schema";
 import {
   generateToken,
@@ -65,6 +70,7 @@ const createSession = async (
     userAgent: meta.userAgent,
     ip: meta.ip,
   });
+  logger.debug({ meta }, "Creating session");
   const accessToken = await signAccessToken(userId);
   return {
     accessToken,
@@ -469,4 +475,117 @@ export const resendVerificationEmailService = async ({
   sendVerificationEmail(user.email, token).catch((err) =>
     logger.error({ err }, "Failed to send verification email"),
   );
+};
+
+// GOOGLE SERVICE
+
+export const buildGoogleAuthUrl = (params: {
+  state: string;
+  nonce: string;
+  codeChallenge: string;
+}) => {
+  const url = new URL(env.GOOGLE_AUTH_URL);
+  url.search = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    redirect_uri: env.GOOGLE_REDIRECT_URI,
+    response_type: "code",
+    scope: "openid email profile",
+    state: params.state,
+    nonce: params.nonce,
+    code_challenge: params.codeChallenge,
+    code_challenge_method: "S256",
+    prompt: "select_account",
+  }).toString();
+  return url.toString();
+};
+
+const exchangeCodeForToken = async (code: string, codeVerifier: string) => {
+  const res = await fetch(env.GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: env.GOOGLE_REDIRECT_URI,
+      grant_type: "authorization_code",
+      code_verifier: codeVerifier,
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+
+  if (!res.ok)
+    throw new HttpError(502, "Échec de l'échange de code pour le token");
+
+  const data = await res.json();
+
+  return tokenResponseSchema.parse(data);
+};
+const GOOGLE_JWKS = createRemoteJWKSet(new URL(env.GOOGLE_JWKS_URL));
+
+const verifyToken = async (idToken: string, expectedNonce: string) => {
+  const { payload } = await jwtVerify(idToken, GOOGLE_JWKS, {
+    issuer: ["https://accounts.google.com", "accounts.google.com"],
+    audience: env.GOOGLE_CLIENT_ID,
+  });
+  const claims = claimsSchema.parse(payload);
+  if (claims.nonce !== expectedNonce)
+    throw new HttpError(401, "Nonce invalide");
+  return claims;
+};
+
+export const googleSignInService = async (
+  input: { code: string; codeVerifier: string; nonce: string },
+  meta: SessionMeta,
+) => {
+  const { id_token } = await exchangeCodeForToken(
+    input.code,
+    input.codeVerifier,
+  );
+  const profile = await verifyToken(id_token, input.nonce);
+
+  if (!profile.email_verified)
+    throw new HttpError(401, "L'email de ce compte Google n'est pas vérifié");
+
+  const email = profile.email.toLocaleLowerCase();
+
+  const user = await db.transaction(async (tx) => {
+    const byGoogle = await tx.query.users.findFirst({
+      where: eq(users.googleId, profile.sub),
+    });
+    if (byGoogle) return byGoogle;
+
+    const byEmail = await tx.query.users.findFirst({
+      where: eq(users.email, email),
+    });
+    if (byEmail) {
+      const [linked] = await tx
+        .update(users)
+        .set({
+          googleId: profile.sub,
+          emailVerified: true,
+          userAvatar: byEmail.userAvatar ?? profile.picture ?? null,
+          name: byEmail.name ?? profile.name ?? null,
+          ...(byEmail.emailVerified ? {} : { passwordHash: null }),
+        })
+        .where(eq(users.id, byEmail.id))
+        .returning();
+      return linked;
+    }
+    const [created] = await tx
+      .insert(users)
+      .values({
+        googleId: profile.sub,
+        email: email,
+        emailVerified: true,
+        userAvatar: profile.picture ?? null,
+        name: profile.name ?? null,
+      })
+      .returning();
+    return created;
+  });
+
+  if (!user) throw new HttpError(500, "Failed to create user");
+  const { refreshToken } = await createSession(db, user.id, meta);
+  return { user: toPublicUser(user), refreshToken };
 };
