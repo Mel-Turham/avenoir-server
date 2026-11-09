@@ -1,18 +1,35 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { emailVerificationTokens, sessions, users } from "@/models";
-import { REFRESH_TTL_MS, REUSE_GRACE_MS } from "@/modules/auth/auth.constant";
-import type { SignInInput, SignUpInput } from "@/modules/auth/auth.schema";
+import { passwordResets } from "@/models/password-resets.model";
+import {
+  CODE_TTL_MS,
+  MAX_ATTEMPTS,
+  REFRESH_TTL_MS,
+  RESEND_COOLDOWN_MS,
+  REUSE_GRACE_MS,
+} from "@/modules/auth/auth.constant";
+import type {
+  RequestResetPasswordInput,
+  ResendVerificationInput,
+  ResetPasswordInput,
+  SignInInput,
+  SignUpInput,
+  VerifyResetCodeInput,
+} from "@/modules/auth/auth.schema";
 import {
   generateToken,
   hashPassword,
   hashToken,
+  sendPasswordChangeEmail,
+  sendResetCodeEmail,
   sendVerificationEmail,
   signAccessToken,
   verifyPassword,
 } from "@/utils";
+import { generateOtp, hashOtp, safeEqual } from "@/utils/otp";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type SessionMeta = {
@@ -261,4 +278,195 @@ export const refreshSessionService = async (
   }
 
   return result;
+};
+
+// RESET PASSWORD
+
+// DEMANDE DU CODE DE RESET PASSWORD
+
+const INVALID_CODE = "Code invalide ou expiré";
+
+export const requestResetPasswordService = async ({
+  email,
+}: RequestResetPasswordInput) => {
+  const user = await db.query.users.findFirst({
+    where: eq(users.email, email),
+    columns: { id: true, email: true },
+  });
+
+  if (!user) return;
+
+  const code = generateOtp();
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(passwordResets)
+      .set({
+        usedAt: new Date(),
+      })
+      .where(
+        and(eq(passwordResets.userId, user.id), isNull(passwordResets.usedAt)),
+      );
+    await tx.insert(passwordResets).values({
+      userId: user.id,
+      codeHash: hashOtp(user.id, code),
+      expiresAt: new Date(Date.now() + CODE_TTL_MS),
+    });
+  });
+
+  sendResetCodeEmail(user.email, code).catch((error) => {
+    logger.error("Failed to send reset code email", error);
+  });
+};
+
+export const verifyResetCodeService = async ({
+  email,
+  code,
+}: VerifyResetCodeInput) => {
+  const user = await db.query.users.findFirst({
+    where: eq(users.email, email),
+    columns: { id: true },
+  });
+  if (!user) throw new HttpError(400, INVALID_CODE);
+
+  const reset = await db.query.passwordResets.findFirst({
+    where: and(
+      eq(passwordResets.userId, user.id),
+      isNull(passwordResets.usedAt),
+      gt(passwordResets.expiresAt, new Date()),
+    ),
+    orderBy: desc(passwordResets.createdAt),
+    columns: { id: true, codeHash: true },
+  });
+  if (!reset) throw new HttpError(400, INVALID_CODE);
+  const [attempt] = await db
+    .update(passwordResets)
+    .set({
+      attempts: sql`${passwordResets.attempts} + 1`,
+    })
+    .where(
+      and(
+        eq(passwordResets.id, reset.id),
+        lt(passwordResets.attempts, MAX_ATTEMPTS),
+      ),
+    )
+    .returning({
+      id: passwordResets.id,
+    });
+
+  if (!attempt) throw new HttpError(400, INVALID_CODE);
+
+  if (!safeEqual(hashOtp(user.id, code), reset.codeHash)) {
+    throw new HttpError(400, INVALID_CODE);
+  }
+
+  const resetToken = generateToken();
+  const [updated] = await db
+    .update(passwordResets)
+    .set({
+      resetTokenHash: hashToken(resetToken),
+      expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+    })
+    .where(
+      and(
+        eq(passwordResets.id, reset.id),
+        isNull(passwordResets.resetTokenHash),
+        isNull(passwordResets.usedAt),
+      ),
+    )
+    .returning({
+      id: passwordResets.id,
+    });
+
+  if (!updated) throw new HttpError(400, INVALID_CODE);
+
+  return { resetToken };
+};
+
+export const resetPasswordService = async ({
+  resetToken,
+  password,
+}: ResetPasswordInput) => {
+  const passwordHash = await hashPassword(password);
+
+  const user = await db.transaction(async (tx) => {
+    const [consumed] = await tx
+      .update(passwordResets)
+      .set({
+        usedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(passwordResets.resetTokenHash, hashToken(resetToken)),
+          isNull(passwordResets.usedAt),
+          gt(passwordResets.expiresAt, new Date()),
+        ),
+      )
+      .returning({
+        userId: passwordResets.userId,
+      });
+
+    if (!consumed) throw new HttpError(400, INVALID_CODE);
+
+    const [user] = await tx
+      .update(users)
+      .set({
+        passwordHash,
+        emailVerified: true,
+      })
+      .where(eq(users.id, consumed.userId))
+      .returning({
+        userId: users.id,
+        email: users.email,
+      });
+
+    if (!user) throw new HttpError(400, "Utilisateur non trouvé");
+
+    await tx
+      .update(sessions)
+      .set({
+        revokedAt: new Date(),
+      })
+      .where(and(eq(sessions.userId, user.userId), isNull(sessions.revokedAt)));
+    return user;
+  });
+  sendPasswordChangeEmail(user.email).catch((error) => {
+    logger.error({ error }, "Failed to send password change email");
+  });
+};
+
+export const resendVerificationEmailService = async ({
+  email,
+}: ResendVerificationInput) => {
+  const user = await db.query.users.findFirst({
+    where: eq(users.email, email),
+    columns: { id: true, email: true, emailVerified: true },
+  });
+
+  if (!user || user.emailVerified) return;
+
+  const last = await db.query.emailVerificationTokens.findFirst({
+    where: eq(emailVerificationTokens.userId, user.id),
+    orderBy: desc(emailVerificationTokens.createdAt),
+    columns: { createdAt: true },
+  });
+  if (last && Date.now() - last.createdAt.getTime() < RESEND_COOLDOWN_MS)
+    return;
+
+  const token = await db.transaction(async (tx) => {
+    await tx
+      .update(emailVerificationTokens)
+      .set({ usedAt: new Date() })
+      .where(
+        and(
+          eq(emailVerificationTokens.userId, user.id),
+          isNull(emailVerificationTokens.usedAt),
+        ),
+      );
+    return createVerificationToken(tx, user.id);
+  });
+
+  sendVerificationEmail(user.email, token).catch((err) =>
+    logger.error({ err }, "Failed to send verification email"),
+  );
 };

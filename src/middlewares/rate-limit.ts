@@ -1,3 +1,4 @@
+import type { Request } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { env } from "@/config/env";
 
@@ -6,25 +7,30 @@ type LimiterOptions = {
   limit: number;
   message: string;
   skipSuccessfulRequests?: boolean;
-  keyGenerator?: Parameters<typeof rateLimit>[0] extends infer O
-    ? O extends { keyGenerator?: infer K }
-      ? K
-      : never
-    : never;
+  keyGenerator?: (req: Request) => string;
 };
 
-const createLimiter = ({ message, ...options }: LimiterOptions) => {
-  return rateLimit({
+const createLimiter = ({ message, ...options }: LimiterOptions) =>
+  rateLimit({
     standardHeaders: "draft-8",
     legacyHeaders: false,
-    message: {
-      status: "error",
-      message,
-    },
+    message: { status: "error", message },
     skip: () => env.NODE_ENV === "test",
     ...options,
   });
+
+const ipKey = (req: Request) => ipKeyGenerator(req.ip ?? "");
+
+const ipEmailKey = (req: Request) => {
+  const email =
+    typeof req.body?.email === "string"
+      ? req.body.email.trim().toLowerCase()
+      : "";
+  return `${ipKey(req)}:${email}`;
 };
+
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
 
 export const apiLimiter = createLimiter({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
@@ -33,25 +39,43 @@ export const apiLimiter = createLimiter({
 });
 
 export const signUpLimiter = createLimiter({
-  windowMs: 60 * 60 * 1000,
-  limit: 10,
-  message: "Trop de tentatives d'inscriptions, réessayez plus tard.",
+  windowMs: HOUR,
+  limit: 20,
+  message: "Trop d'inscriptions, réessayez plus tard.",
 });
 
 export const signInLimiter = createLimiter({
-  windowMs: 15 * 60 * 1000,
+  windowMs: 15 * MIN,
   limit: 10,
   skipSuccessfulRequests: true,
+  keyGenerator: ipEmailKey,
   message: "Trop de tentatives, réessayez plus tard.",
-  keyGenerator: (req) => {
-    const email =
-      typeof req.body?.email === "string" ? req.body.email.toLowerCase() : "";
-    return `${ipKeyGenerator(req.ip ?? "")}:${email}`;
-  },
 });
 
-export const emailLimiter = createLimiter({
-  windowMs: 60 * 60 * 1000,
+export const emailSendLimiter = createLimiter({
+  windowMs: HOUR,
   limit: 5,
+  keyGenerator: ipEmailKey,
+  message: "Trop de demandes, réessayez dans une heure.",
+});
+
+export const emailSendIpLimiter = createLimiter({
+  windowMs: HOUR,
+  limit: 30,
+  keyGenerator: ipKey,
   message: "Trop de demandes, réessayez plus tard.",
+});
+
+export const verifyCodeLimiter = createLimiter({
+  windowMs: 15 * MIN,
+  limit: 20,
+  keyGenerator: ipEmailKey,
+  message: "Trop de tentatives, réessayez plus tard.",
+});
+
+export const tokenLimiter = createLimiter({
+  windowMs: 15 * MIN,
+  limit: 30,
+  keyGenerator: ipKey,
+  message: "Trop de tentatives, réessayez plus tard.",
 });

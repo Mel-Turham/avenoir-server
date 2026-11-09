@@ -38,3 +38,27 @@ export const verifyEmailSchema = z.strictObject({
   token: z.string().min(1, "Le token est requis.").max(256),
 });
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
+
+export const requestResetPasswordSchema = z.strictObject({
+  email: emailSchema,
+});
+export type RequestResetPasswordInput = z.infer<
+  typeof requestResetPasswordSchema
+>;
+
+export const resendVerificationSchema = z.strictObject({
+  email: emailSchema,
+});
+export type ResendVerificationInput = z.infer<typeof resendVerificationSchema>;
+
+export const verifyResetCodeSchema = z.strictObject({
+  email: emailSchema,
+  code: z.string().regex(/^\d{6}$/, "Le code doit contenir 6 chiffres."),
+});
+export type VerifyResetCodeInput = z.infer<typeof verifyResetCodeSchema>;
+
+export const resetPasswordSchema = z.strictObject({
+  resetToken: z.string().min(1).max(256),
+  password: passwordSchema,
+});
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

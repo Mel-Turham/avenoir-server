@@ -21,15 +21,15 @@ const envSchema = z.object({
         .filter(Boolean),
     ),
 
-  RATE_LIMIT_WINDOW_MS: z.coerce.number().default(15 * 60 * 1000),
-  RATE_LIMIT_MAX: z.coerce.number().default(100),
-
-  TRUST_PROXY: z.coerce.number().default(0),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900_000),
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 
   JWT_ACCESS_TOKEN_SECRET: z.string(),
   JWT_REFRESH_TOKEN_SECRET: z.string(),
   JWT_ACCESS_TOKEN_EXPIRES_IN: z.string().default("15m"),
   JWT_REFRESH_TOKEN_EXPIRES_IN: z.string().default("7d"),
+  OTP_SECRET: z.string(),
 });
 
 const parsed = envSchema.safeParse(process.env);
