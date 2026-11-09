@@ -70,7 +70,6 @@ const createSession = async (
     userAgent: meta.userAgent,
     ip: meta.ip,
   });
-  logger.debug({ meta }, "Creating session");
   const accessToken = await signAccessToken(userId);
   return {
     accessToken,
