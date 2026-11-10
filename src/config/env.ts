@@ -36,6 +36,12 @@ const envSchema = z.object({
   GOOGLE_AUTH_URL: z.url(),
   GOOGLE_TOKEN_URL: z.url(),
   GOOGLE_JWKS_URL: z.url(),
+  RESEND_API_KEY: z.string(),
+  EMAIL_FROM: z.string(),
+  RESEND_TEMPLATE_VERIFY_EMAIL: z.string(),
+  RESEND_TEMPLATE_WELCOME_EMAIL: z.string(),
+  RESEND_TEMPLATE_RESET_CODE_EMAIL: z.string(),
+  RESEND_TEMPLATE_PASSWORD_CHANGE_EMAIL: z.string(),
 });
 
 const parsed = envSchema.safeParse(process.env);

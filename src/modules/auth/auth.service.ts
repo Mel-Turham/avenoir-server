@@ -25,12 +25,15 @@ import {
   type VerifyResetCodeInput,
 } from "@/modules/auth/auth.schema";
 import {
-  generateToken,
-  hashPassword,
-  hashToken,
   sendPasswordChangeEmail,
   sendResetCodeEmail,
   sendVerificationEmail,
+  sendWelcomeEmail,
+} from "@/modules/auth/emails";
+import {
+  generateToken,
+  hashPassword,
+  hashToken,
   signAccessToken,
   verifyPassword,
 } from "@/utils";
@@ -112,7 +115,7 @@ export const signUpService = async (input: SignUpInput) => {
     return { user, token };
   });
 
-  await sendVerificationEmail(user.email, token).catch((err) => {
+  await sendVerificationEmail(user.email, token, user.name).catch((err) => {
     logger.error({ err }, "Erreur lors de l'envoi du mail de vérification");
   });
   return user;
@@ -134,7 +137,7 @@ export const createVerificationToken = async (
 
 //  vérification de l'email
 export const verifyEmailService = async (token: string, meta: SessionMeta) => {
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [consumed] = await tx
       .update(emailVerificationTokens)
       .set({ usedAt: new Date() })
@@ -151,6 +154,15 @@ export const verifyEmailService = async (token: string, meta: SessionMeta) => {
 
     if (!consumed)
       throw new HttpError(400, "Lien de vérification invalide ou expiré");
+
+    // Verrouille la ligne pour savoir si c'est la 1ère vérification
+    const [previous] = await tx
+      .select({ emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.id, consumed.userId))
+      .for("update");
+    if (!previous) throw new HttpError(404, "Utilisateur non trouvé");
+
     const [user] = await tx
       .update(users)
       .set({ emailVerified: true })
@@ -178,8 +190,20 @@ export const verifyEmailService = async (token: string, meta: SessionMeta) => {
       user,
       accessToken,
       refreshToken,
+      isFirstVerification: !previous.emailVerified,
     };
   });
+
+  // Hors transaction : on ne garde pas une connexion DB pendant un appel réseau,
+  // et on n'envoie rien si la transaction a échoué.
+  // Pas de mail si l'email était déjà vérifié (ex: lié via Google entre-temps).
+  const { isFirstVerification, ...rest } = result;
+  if (isFirstVerification) {
+    await sendWelcomeEmail(rest.user.email, rest.user.name).catch((err) =>
+      logger.error({ err }, "Failed to send welcome email"),
+    );
+  }
+  return rest;
 };
 
 // connexion de l'utilisateur
@@ -296,7 +320,7 @@ export const requestResetPasswordService = async ({
 }: RequestResetPasswordInput) => {
   const user = await db.query.users.findFirst({
     where: eq(users.email, email),
-    columns: { id: true, email: true },
+    columns: { id: true, email: true, name: true },
   });
 
   if (!user) return;
@@ -319,8 +343,8 @@ export const requestResetPasswordService = async ({
     });
   });
 
-  sendResetCodeEmail(user.email, code).catch((error) => {
-    logger.error("Failed to send reset code email", error);
+  await sendResetCodeEmail(user.email, code, user.name).catch((err) => {
+    logger.error({ err }, "Failed to send reset code email");
   });
 };
 
@@ -391,10 +415,11 @@ export const verifyResetCodeService = async ({
 export const resetPasswordService = async ({
   resetToken,
   password,
+  timeZone,
 }: ResetPasswordInput) => {
   const passwordHash = await hashPassword(password);
 
-  const user = await db.transaction(async (tx) => {
+  const { isFirstVerification, ...user } = await db.transaction(async (tx) => {
     const [consumed] = await tx
       .update(passwordResets)
       .set({
@@ -413,6 +438,14 @@ export const resetPasswordService = async ({
 
     if (!consumed) throw new HttpError(400, INVALID_CODE);
 
+    // Verrouille la ligne pour savoir si l'email était déjà vérifié
+    const [previous] = await tx
+      .select({ emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.id, consumed.userId))
+      .for("update");
+    if (!previous) throw new HttpError(400, "Utilisateur non trouvé");
+
     const [user] = await tx
       .update(users)
       .set({
@@ -423,6 +456,8 @@ export const resetPasswordService = async ({
       .returning({
         userId: users.id,
         email: users.email,
+        name: users.name,
+        updatedAt: users.updatedAt,
       });
 
     if (!user) throw new HttpError(400, "Utilisateur non trouvé");
@@ -433,10 +468,21 @@ export const resetPasswordService = async ({
         revokedAt: new Date(),
       })
       .where(and(eq(sessions.userId, user.userId), isNull(sessions.revokedAt)));
-    return user;
+    return { ...user, isFirstVerification: !previous.emailVerified };
   });
-  sendPasswordChangeEmail(user.email).catch((error) => {
-    logger.error({ error }, "Failed to send password change email");
+
+  if (isFirstVerification) {
+    await sendWelcomeEmail(user.email, user.name).catch((err) => {
+      logger.error({ err }, "Failed to send welcome email");
+    });
+  }
+  await sendPasswordChangeEmail(
+    user.email,
+    user.name,
+    user.updatedAt,
+    timeZone,
+  ).catch((err) => {
+    logger.error({ err }, "Failed to send password change email");
   });
 };
 
@@ -445,7 +491,7 @@ export const resendVerificationEmailService = async ({
 }: ResendVerificationInput) => {
   const user = await db.query.users.findFirst({
     where: eq(users.email, email),
-    columns: { id: true, email: true, emailVerified: true },
+    columns: { id: true, email: true, emailVerified: true, name: true },
   });
 
   if (!user || user.emailVerified) return;
@@ -471,7 +517,7 @@ export const resendVerificationEmailService = async ({
     return createVerificationToken(tx, user.id);
   });
 
-  sendVerificationEmail(user.email, token).catch((err) =>
+  await sendVerificationEmail(user.email, token, user?.name).catch((err) =>
     logger.error({ err }, "Failed to send verification email"),
   );
 };
@@ -548,11 +594,11 @@ export const googleSignInService = async (
 
   const email = profile.email.toLocaleLowerCase();
 
-  const user = await db.transaction(async (tx) => {
+  const { user, shouldSendWelcome } = await db.transaction(async (tx) => {
     const byGoogle = await tx.query.users.findFirst({
       where: eq(users.googleId, profile.sub),
     });
-    if (byGoogle) return byGoogle;
+    if (byGoogle) return { user: byGoogle, shouldSendWelcome: false };
 
     const byEmail = await tx.query.users.findFirst({
       where: eq(users.email, email),
@@ -569,7 +615,7 @@ export const googleSignInService = async (
         })
         .where(eq(users.id, byEmail.id))
         .returning();
-      return linked;
+      return { user: linked, shouldSendWelcome: !byEmail.emailVerified };
     }
     const [created] = await tx
       .insert(users)
@@ -581,10 +627,16 @@ export const googleSignInService = async (
         name: profile.name ?? null,
       })
       .returning();
-    return created;
+    return { user: created, shouldSendWelcome: true };
   });
 
   if (!user) throw new HttpError(500, "Failed to create user");
   const { refreshToken } = await createSession(db, user.id, meta);
+
+  if (shouldSendWelcome) {
+    await sendWelcomeEmail(user.email, user.name).catch((err) => {
+      logger.error({ err }, "Failed to send welcome email");
+    });
+  }
   return { user: toPublicUser(user), refreshToken };
 };
