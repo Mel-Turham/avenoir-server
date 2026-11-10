@@ -57,9 +57,26 @@ export const verifyResetCodeSchema = z.strictObject({
 });
 export type VerifyResetCodeInput = z.infer<typeof verifyResetCodeSchema>;
 
+const isValidTimeZone = (value: string) => {
+  try {
+    new Intl.DateTimeFormat("fr-FR", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const timeZoneSchema = z
+  .string()
+  .max(64)
+  .refine(isValidTimeZone)
+  .optional()
+  .catch(undefined);
+
 export const resetPasswordSchema = z.strictObject({
   resetToken: z.string().min(1).max(256),
   password: passwordSchema,
+  timeZone: timeZoneSchema,
 });
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
