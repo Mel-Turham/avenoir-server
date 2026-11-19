@@ -46,6 +46,7 @@ const envSchema = z.object({
     .string()
     .default("workspace-invitation"),
   APP_URL: z.url().optional(),
+  API_DOCS_ENABLED: z.stringbool().optional(),
   CLOUDINARY_CLOUD_NAME: z.string().min(1),
   CLOUDINARY_API_KEY: z.string().min(1),
   CLOUDINARY_API_SECRET: z.string().min(1),
@@ -63,4 +64,5 @@ if (!parsed.success) {
 export const env = parsed.data;
 export const isDev = env.NODE_ENV === "development";
 export const isProd = env.NODE_ENV === "production";
+export const docsEnabled = env.API_DOCS_ENABLED ?? !isProd;
 export const appUrl = (env.APP_URL ?? env.CORS_ORIGINS[0] ?? "").replace(/\/$/, "");
