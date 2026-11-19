@@ -7,6 +7,8 @@ import {
 } from "@/docs/descriptions";
 import {
   categorySchema,
+  categoryStatsSchema,
+  dashboardSchema,
   errorSchema,
   eventSchema,
   invitationSchema,
@@ -98,6 +100,8 @@ const COMPONENTS = {
   Task: taskSchema,
   Event: eventSchema,
   MemberStats: memberStatsSchema,
+  Dashboard: dashboardSchema,
+  CategoryStats: categoryStatsSchema,
   Pagination: paginationSchema,
   Error: errorSchema,
 } as const;
@@ -1040,6 +1044,48 @@ const operations: Operation[] = [
       description: "Statistiques d'équipe",
       schema: paginated({
         stats: arrayOf("MemberStats"),
+        week: {
+          type: "object",
+          properties: {
+            start: { type: "string", format: "date-time" },
+            end: { type: "string", format: "date-time" },
+            days: { type: "array", items: { type: "string", format: "date" } },
+          },
+          required: ["start", "end", "days"],
+        },
+      }),
+    },
+    errors: [404],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/dashboard",
+    tag: "Dashboard",
+    summary: "Tableau de bord",
+    description: "Tout le haut de la page d'accueil en un seul appel : l'agenda du jour de l'utilisateur connecté, ses statistiques de la semaine, l'avancement des tâches de l'espace, les 8 tâches prioritaires et la disponibilité de l'équipe. C'est un objet de taille fixe, donc non paginé ; la liste détaillée des membres se trouve dans `/team-stats` et les catégories dans `/category-stats`.",
+    auth: true,
+    params: workspaceParamsSchema,
+    ok: {
+      description: "Tableau de bord",
+      schema: success({ dashboard: ref("Dashboard") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/category-stats",
+    tag: "Dashboard",
+    summary: "Répartition par catégorie",
+    description: "Une entrée par catégorie, dans l'ordre des catégories : temps passé sur la semaine, part du temps total, événements à venir, tâches et participants. `totalMinutes` est le total de la semaine, toutes catégories confondues. Sert au dashboard et à la page Catégories.",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: paginationQuerySchema,
+    ok: {
+      description: "Statistiques par catégorie",
+      schema: paginated({
+        categoryStats: arrayOf("CategoryStats"),
+        totalMinutes: { type: "integer", description: "Minutes d'événements de la semaine, toutes catégories" },
         week: {
           type: "object",
           properties: {

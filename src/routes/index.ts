@@ -2,6 +2,7 @@ import { Router } from "express";
 import { apiLimiter } from "@/middlewares/rate-limit";
 import authRoutes from "@/modules/auth/auth.routes";
 import healthRoutes from "@/modules/health/health.routes";
+import { dashboardRouter } from "@/modules/dashboard/dashboard.routes";
 import { eventsRouter } from "@/modules/events/events.routes";
 import { tasksRouter } from "@/modules/tasks/tasks.routes";
 import { teamRouter } from "@/modules/team/team.routes";
@@ -24,6 +25,7 @@ router.use("/workspaces", workspaceRouter);
 router.use("/workspaces/:workspaceId", tasksRouter);
 router.use("/workspaces/:workspaceId", eventsRouter);
 router.use("/workspaces/:workspaceId", teamRouter);
+router.use("/workspaces/:workspaceId", dashboardRouter);
 router.use("/invitations", invitationRouter);
 
 export default router;

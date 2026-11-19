@@ -27,13 +27,10 @@ const attendedEvents = (workspaceId: string, memberIds: string[]) =>
     inArray(eventAttendees.userId, memberIds),
   );
 
-export const teamStatsService = async (
-  userId: string,
-  workspaceId: string,
-  page: PaginationQuery,
-) => {
-  const { membership } = await getAccess(workspaceId, userId);
+export type ViewerContext = Awaited<ReturnType<typeof viewerContext>>;
 
+export const viewerContext = async (userId: string, workspaceId: string) => {
+  const { membership } = await getAccess(workspaceId, userId);
   const [viewer, settings] = await Promise.all([
     db.query.users.findFirst({ where: eq(users.id, userId), columns: { timezone: true } }),
     db.query.userSettings.findFirst({
@@ -43,26 +40,23 @@ export const teamStatsService = async (
   ]);
   const timeZone = viewer?.timezone ?? "Europe/Paris";
   const now = new Date();
-  const week = zonedWeek(now, timeZone, settings?.weekStartsOn ?? 1);
+  return {
+    userId,
+    workspaceId,
+    membership,
+    timeZone,
+    now,
+    week: zonedWeek(now, timeZone, settings?.weekStartsOn ?? 1),
+  };
+};
 
-  const memberWhere = eq(workspaceMembers.workspaceId, workspaceId);
-  const [members, total] = await Promise.all([
-    db
-      .select({ id: users.id, status: users.status })
-      .from(workspaceMembers)
-      .innerJoin(users, eq(users.id, workspaceMembers.userId))
-      .where(memberWhere)
-      .orderBy(asc(workspaceMembers.joinedAt), asc(workspaceMembers.userId))
-      .limit(page.limit)
-      .offset(pageOffset(page)),
-    db.$count(workspaceMembers, memberWhere),
-  ]);
+export const computeMemberStats = async (
+  ctx: ViewerContext,
+  members: { id: string; status: "available" | "busy" | "away" }[],
+) => {
+  const { workspaceId, userId, membership, timeZone, now, week } = ctx;
   const memberIds = members.map((m) => m.id);
-
-  const empty = { week: { start: week.start, end: week.end, days: week.days } };
-  if (memberIds.length === 0) {
-    return { stats: [], ...empty, pagination: pageMeta(page, total) };
-  }
+  if (memberIds.length === 0) return [];
 
   const select = { event: events, memberId: eventAttendees.userId };
   const fromAttendees = () =>
@@ -149,5 +143,31 @@ export const teamStatsService = async (
     };
   });
 
-  return { stats, ...empty, pagination: pageMeta(page, total) };
+  return stats;
+};
+
+export const teamStatsService = async (
+  userId: string,
+  workspaceId: string,
+  page: PaginationQuery,
+) => {
+  const ctx = await viewerContext(userId, workspaceId);
+  const memberWhere = eq(workspaceMembers.workspaceId, workspaceId);
+  const [members, total] = await Promise.all([
+    db
+      .select({ id: users.id, status: users.status })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(memberWhere)
+      .orderBy(asc(workspaceMembers.joinedAt), asc(workspaceMembers.userId))
+      .limit(page.limit)
+      .offset(pageOffset(page)),
+    db.$count(workspaceMembers, memberWhere),
+  ]);
+
+  return {
+    stats: await computeMemberStats(ctx, members),
+    week: { start: ctx.week.start, end: ctx.week.end, days: ctx.week.days },
+    pagination: pageMeta(page, total),
+  };
 };

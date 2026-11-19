@@ -225,3 +225,53 @@ export const memberStatsSchema = z.object({
     .describe("Prochain événement à heure fixe"),
   dailyMinutes: z.array(z.int()).length(7).describe("Minutes par jour, alignées sur `week.days`"),
 });
+
+export const dashboardSchema = z.object({
+  today: z.object({
+    date: z.iso.date().describe("Aujourd'hui, dans le fuseau de l'utilisateur"),
+    events: z
+      .array(z.lazy(() => eventSchema))
+      .describe("Mes événements du jour (hors annulés), « toute la journée » en premier"),
+    remaining: z.int().describe("Événements du jour pas encore terminés (KPI « Aujourd'hui »)"),
+    ongoingEventId: z.uuid().nullable().describe("Événement en cours"),
+    nextEventId: z.uuid().nullable().describe("Prochain événement du jour"),
+  }),
+  week: z.object({
+    start: dateTime,
+    end: dateTime,
+    days: z.array(z.iso.date()).length(7),
+  }),
+  me: z
+    .lazy(() => memberStatsSchema)
+    .nullable()
+    .describe("Mes statistiques de la semaine (bloc « Votre semaine »)"),
+  tasks: z.object({
+    total: z.int(),
+    open: z.int().describe("Tâches non terminées (KPI « Tâches ouvertes »)"),
+    completed: z.int(),
+    completion: z.int().min(0).max(100).describe("Part des tâches terminées, en % (KPI « Progression »)"),
+    priority: z
+      .array(z.lazy(() => taskSchema))
+      .max(8)
+      .describe("Les 8 premières tâches ouvertes, par priorité puis par échéance"),
+  }),
+  team: z.object({
+    total: z.int(),
+    available: z.int(),
+    busy: z.int(),
+    away: z.int(),
+  }).describe("Disponibilité actuelle de l'équipe, selon le statut calculé"),
+});
+
+export const categoryStatsSchema = z.object({
+  categoryId: z.string(),
+  upcoming: z.int().describe("Événements pas encore terminés (hors annulés)"),
+  weekEvents: z.int().describe("Événements de la semaine"),
+  weekMinutes: z.int().describe("Minutes d'événements à heure fixe dans la semaine"),
+  share: z.int().min(0).max(100).describe("Part du temps de la semaine, en %"),
+  openTasks: z.int(),
+  totalTasks: z.int(),
+  nextEvent: z.lazy(() => eventSchema).nullable(),
+  dailyMinutes: z.array(z.int()).length(7).describe("Minutes par jour, alignées sur `week.days`"),
+  peopleIds: z.array(z.uuid()).describe("Membres participant aux événements de la semaine"),
+});
