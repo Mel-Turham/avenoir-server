@@ -17,6 +17,7 @@ import { HttpError } from "@/lib/http-error";
 import { type PaginationQuery, pageMeta, pageOffset } from "@/lib/pagination";
 import {
   categories,
+  events,
   type Task,
   taskColumns,
   tasks,
@@ -489,19 +490,24 @@ export const deleteCategoryService = async (
     );
   }
 
-  const movedTasks = await db.transaction(async (tx) => {
-    const moved = await tx
+  const { movedTasks, movedEvents } = await db.transaction(async (tx) => {
+    const tasksMoved = await tx
       .update(tasks)
       .set({ categoryId: fallback.id })
       .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.categoryId, categoryId)))
       .returning({ id: tasks.id });
+    const eventsMoved = await tx
+      .update(events)
+      .set({ categoryId: fallback.id })
+      .where(and(eq(events.workspaceId, workspaceId), eq(events.categoryId, categoryId)))
+      .returning({ id: events.id });
     await tx
       .delete(categories)
       .where(and(eq(categories.workspaceId, workspaceId), eq(categories.id, categoryId)));
-    return moved.length;
+    return { movedTasks: tasksMoved.length, movedEvents: eventsMoved.length };
   });
 
-  return { fallbackCategoryId: fallback.id, movedTasks };
+  return { fallbackCategoryId: fallback.id, movedTasks, movedEvents };
 };
 
 export const listTasksService = async (

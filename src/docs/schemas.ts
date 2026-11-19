@@ -3,6 +3,7 @@ import {
   accentColorEnum,
   calendarViewEnum,
   departmentEnum,
+  eventStatusEnum,
   invitationStatusEnum,
   taskColumnIconEnum,
   taskPriorityEnum,
@@ -185,4 +186,42 @@ export const taskSchema = z.object({
   createdById: z.uuid().nullable(),
   createdAt: dateTime,
   updatedAt: dateTime,
+});
+
+export const eventSchema = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  description: z.string().optional(),
+  location: z.string().optional(),
+  start: dateTime,
+  end: dateTime.describe("Pour un événement « toute la journée » : le dernier jour couvert"),
+  allDay: z.boolean(),
+  categoryId: z.string(),
+  attendeeIds: z.array(z.uuid()).describe("Membres participants"),
+  status: z.enum(eventStatusEnum.enumValues),
+  createdById: z.uuid().nullable(),
+  canEdit: z.boolean().describe("L'utilisateur connecté peut modifier ou supprimer l'événement"),
+  createdAt: dateTime,
+  updatedAt: dateTime,
+});
+
+export const memberStatsSchema = z.object({
+  memberId: z.uuid(),
+  status: z
+    .enum(userStatusEnum.enumValues)
+    .describe("`away` en congé, `busy` pendant un événement, sinon le statut du profil"),
+  activity: z
+    .string()
+    .nullable()
+    .describe("« En congé », ou le titre de l'événement en cours"),
+  weekEvents: z.int().describe("Événements de la semaine (hors annulés)"),
+  weekMinutes: z.int().describe("Minutes d'événements à heure fixe dans la semaine"),
+  load: z.int().min(0).max(100).describe("Charge de la semaine en %, sur une base de 35 h"),
+  openTasks: z.int().describe("Tâches assignées non terminées"),
+  totalTasks: z.int().describe("Tâches assignées"),
+  nextEvent: z
+    .lazy(() => eventSchema)
+    .nullable()
+    .describe("Prochain événement à heure fixe"),
+  dailyMinutes: z.array(z.int()).length(7).describe("Minutes par jour, alignées sur `week.days`"),
 });
