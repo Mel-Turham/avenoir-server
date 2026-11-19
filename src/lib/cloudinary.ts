@@ -58,3 +58,53 @@ export const uploadAvatar = (userId: string, buffer: Buffer) =>
   uploadImage("avatar", userId, buffer);
 
 export const deleteAvatar = (userId: string) => deleteImage("avatar", userId);
+
+export type ChatResourceType = "image" | "video" | "raw";
+
+const CHAT_FOLDER = `${env.CLOUDINARY_FOLDER}/chat`;
+
+export const uploadChatFile = (
+  conversationId: string,
+  key: string,
+  resourceType: ChatResourceType,
+  buffer: Buffer,
+) =>
+  new Promise<UploadApiResponse>((resolve, reject) => {
+    const folder = `${CHAT_FOLDER}/${conversationId}`;
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        public_id: `${folder}/${key}`,
+        asset_folder: folder,
+        resource_type: resourceType,
+        type: "authenticated",
+        overwrite: false,
+        use_filename: false,
+        unique_filename: false,
+      },
+      (error, result) => {
+        if (error || !result) return reject(error ?? new Error("Upload vide"));
+        resolve(result);
+      },
+    );
+    stream.end(buffer);
+  });
+
+export const signedChatUrl = (
+  publicId: string,
+  resourceType: ChatResourceType,
+  format?: string | null,
+) =>
+  cloudinary.url(publicId, {
+    resource_type: resourceType,
+    type: "authenticated",
+    sign_url: true,
+    secure: true,
+    ...(format && resourceType !== "raw" ? { format } : {}),
+  });
+
+export const deleteChatFile = (publicId: string, resourceType: ChatResourceType) =>
+  cloudinary.uploader.destroy(publicId, {
+    resource_type: resourceType,
+    type: "authenticated",
+    invalidate: true,
+  });

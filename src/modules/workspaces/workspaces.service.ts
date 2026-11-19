@@ -36,6 +36,10 @@ import {
   workspaceMembers,
   workspaces,
 } from "@/models";
+import {
+  announceMemberRemoved,
+  removeFromWorkspaceConversations,
+} from "@/modules/chat/chat.service";
 import { sendInvitationEmail } from "@/modules/workspaces/emails/send-invitation-email";
 import {
   invitationStatus,
@@ -422,7 +426,8 @@ export const removeMemberService = async (
     throw new HttpError(403, FORBIDDEN);
   }
 
-  await db.transaction(async (tx) => {
+  const leftConversations = await db.transaction(async (tx) => {
+    const conversationIds = await removeFromWorkspaceConversations(tx, workspaceId, memberId);
     await tx
       .delete(eventAttendees)
       .where(
@@ -451,7 +456,9 @@ export const removeMemberService = async (
           eq(workspaceMembers.userId, memberId),
         ),
       );
+    return conversationIds;
   });
+  announceMemberRemoved(memberId, leftConversations);
 };
 
 const STATUS_ERRORS: Record<Exclude<InvitationStatus, "pending">, string> = {

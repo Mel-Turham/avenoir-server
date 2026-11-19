@@ -107,3 +107,17 @@ export const workspaceImageLimiter = createLimiter({
   keyGenerator: (req) => req.userId ?? ipKey(req),
   message: "Trop de changements d'image, réessayez plus tard.",
 });
+
+export const chatMessageLimiter = createLimiter({
+  windowMs: MIN,
+  limit: 60,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de messages envoyés, ralentissez un peu.",
+});
+
+export const chatUploadLimiter = createLimiter({
+  windowMs: HOUR,
+  limit: 100,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de fichiers envoyés, réessayez plus tard.",
+});

@@ -2,13 +2,17 @@ import { app } from "@/app";
 import { client } from "@/config/db";
 import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
+import { createSocketServer } from "@/socket";
 
 const server = app.listen(env.PORT, () => {
   logger.info(`Server running at http://localhost:${env.PORT}`);
 });
 
+const io = createSocketServer(server);
+
 const shutdown = (signal: string) => {
   logger.info(`${signal} reçu, arrêt du serveur...`);
+  io.close();
   server.close(async () => {
     await client.end();
     logger.info("Serveur arrêté proprement");
