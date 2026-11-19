@@ -79,3 +79,18 @@ export const tokenLimiter = createLimiter({
   keyGenerator: ipKey,
   message: "Trop de tentatives, réessayez plus tard.",
 });
+
+// Actions sensibles d'un utilisateur connecté (mot de passe, suppression)
+export const sensitiveActionLimiter = createLimiter({
+  windowMs: 15 * MIN,
+  limit: 10,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de tentatives, réessayez plus tard.",
+});
+
+export const avatarUploadLimiter = createLimiter({
+  windowMs: HOUR,
+  limit: 20,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de changements de photo, réessayez plus tard.",
+});
