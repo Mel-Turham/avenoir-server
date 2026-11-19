@@ -42,6 +42,10 @@ const envSchema = z.object({
   RESEND_TEMPLATE_WELCOME_EMAIL: z.string(),
   RESEND_TEMPLATE_RESET_CODE_EMAIL: z.string(),
   RESEND_TEMPLATE_PASSWORD_CHANGE_EMAIL: z.string(),
+  RESEND_TEMPLATE_WORKSPACE_INVITATION: z
+    .string()
+    .default("workspace-invitation"),
+  APP_URL: z.url().optional(),
   CLOUDINARY_CLOUD_NAME: z.string().min(1),
   CLOUDINARY_API_KEY: z.string().min(1),
   CLOUDINARY_API_SECRET: z.string().min(1),
@@ -59,3 +63,4 @@ if (!parsed.success) {
 export const env = parsed.data;
 export const isDev = env.NODE_ENV === "development";
 export const isProd = env.NODE_ENV === "production";
+export const appUrl = (env.APP_URL ?? env.CORS_ORIGINS[0] ?? "").replace(/\/$/, "");

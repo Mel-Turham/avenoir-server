@@ -39,6 +39,7 @@ import {
 } from "@/utils";
 import { generateOtp, hashOtp, safeEqual } from "@/utils/otp";
 import { toPublicUser } from "@/modules/users/users.mapper";
+import { createPersonalWorkspace } from "@/modules/workspaces/personal-workspace";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type SessionMeta = {
@@ -95,10 +96,12 @@ export const signUpService = async (input: SignUpInput) => {
         name: users.name,
         username: users.username,
         userAvatar: users.userAvatar,
+        color: users.color,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,
       });
     if (!user) throw new HttpError(500, "Erreur lors de l'inscription");
+    await createPersonalWorkspace(tx, user);
     const token = await createVerificationToken(tx, user.id);
     return { user, token };
   });
@@ -615,6 +618,7 @@ export const googleSignInService = async (
         name: profile.name ?? null,
       })
       .returning();
+    if (created) await createPersonalWorkspace(tx, created);
     return { user: created, shouldSendWelcome: true };
   });
 

@@ -8,7 +8,6 @@ import {
 } from "@/models";
 import { isValidTimeZone, passwordSchema } from "@/modules/auth/auth.schema";
 
-// Chaîne optionnelle effaçable : "" ou null => null
 const nullableText = (max: number) =>
   z
     .string()
@@ -84,7 +83,6 @@ export const updateSettingsSchema = z
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
 
 export const changePasswordSchema = z.strictObject({
-  // Absent pour un compte Google sans mot de passe
   currentPassword: z.string().min(1).max(128).optional(),
   newPassword: passwordSchema,
 });

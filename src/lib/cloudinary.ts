@@ -8,26 +8,31 @@ cloudinary.config({
   secure: true,
 });
 
-const AVATAR_FOLDER = `${env.CLOUDINARY_FOLDER}/avatars`;
-const AVATAR_SIZE = 512;
+const IMAGE_SIZE = 512;
 
-export const avatarPublicId = (userId: string) => `${AVATAR_FOLDER}/${userId}`;
+const IMAGE_FOLDERS = {
+  avatar: `${env.CLOUDINARY_FOLDER}/avatars`,
+  workspace: `${env.CLOUDINARY_FOLDER}/workspaces`,
+} as const;
 
-export const uploadAvatar = (userId: string, buffer: Buffer) =>
+type ImageKind = keyof typeof IMAGE_FOLDERS;
+
+export const imagePublicId = (kind: ImageKind, id: string) =>
+  `${IMAGE_FOLDERS[kind]}/${id}`;
+
+export const uploadImage = (kind: ImageKind, id: string, buffer: Buffer) =>
   new Promise<UploadApiResponse>((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
-        public_id: avatarPublicId(userId),
-        asset_folder: AVATAR_FOLDER,
+        public_id: imagePublicId(kind, id),
+        asset_folder: IMAGE_FOLDERS[kind],
         resource_type: "image",
         overwrite: true,
         invalidate: true,
-        // Pas de `allowed_formats` : il désactive la conversion en WebP.
-        // Le type réel du fichier est déjà vérifié par le middleware upload-image.
         transformation: [
           {
-            width: AVATAR_SIZE,
-            height: AVATAR_SIZE,
+            width: IMAGE_SIZE,
+            height: IMAGE_SIZE,
             crop: "fill",
             gravity: "auto",
           },
@@ -43,8 +48,13 @@ export const uploadAvatar = (userId: string, buffer: Buffer) =>
     stream.end(buffer);
   });
 
-export const deleteAvatar = (userId: string) =>
-  cloudinary.uploader.destroy(avatarPublicId(userId), {
+export const deleteImage = (kind: ImageKind, id: string) =>
+  cloudinary.uploader.destroy(imagePublicId(kind, id), {
     resource_type: "image",
     invalidate: true,
   });
+
+export const uploadAvatar = (userId: string, buffer: Buffer) =>
+  uploadImage("avatar", userId, buffer);
+
+export const deleteAvatar = (userId: string) => deleteImage("avatar", userId);
