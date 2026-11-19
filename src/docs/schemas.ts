@@ -4,6 +4,8 @@ import {
   calendarViewEnum,
   departmentEnum,
   invitationStatusEnum,
+  taskColumnIconEnum,
+  taskPriorityEnum,
   timeFormatEnum,
   userColorEnum,
   userStatusEnum,
@@ -144,4 +146,43 @@ export const errorSchema = z.object({
     )
     .optional()
     .describe("Détail par champ (erreurs 422)"),
+});
+
+export const paginationSchema = z.object({
+  page: z.int().min(1),
+  limit: z.int().min(1).max(100),
+  total: z.int().min(0),
+  totalPages: z.int().min(0),
+});
+
+export const taskColumnSchema = z.object({
+  id: z.string().describe("Slug du nom, unique dans l'espace (ex. `in_progress`)"),
+  label: z.string(),
+  color,
+  icon: z.enum(taskColumnIconEnum.enumValues),
+});
+
+export const categorySchema = z.object({
+  id: z.string().describe("Unique dans l'espace (ex. `cat-meeting`)"),
+  name: z.string(),
+  color,
+  description: z.string().optional(),
+});
+
+export const taskSchema = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  description: z.string().optional(),
+  status: z.string().describe("`id` du board de la tâche"),
+  priority: z.enum(taskPriorityEnum.enumValues),
+  completed: z
+    .boolean()
+    .describe("Indépendant du board : une tâche terminée reste où elle est"),
+  dueDate: z.iso.date().optional(),
+  dueTime: z.string().optional().describe("HH:MM, uniquement avec `dueDate`"),
+  categoryId: z.string(),
+  assigneeId: z.uuid().optional(),
+  createdById: z.uuid().nullable(),
+  createdAt: dateTime,
+  updatedAt: dateTime,
 });

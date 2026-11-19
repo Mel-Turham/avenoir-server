@@ -1,5 +1,6 @@
 import type { db } from "@/config/db";
 import { type User, workspaceMembers, workspaces } from "@/models";
+import { seedWorkspaceDefaults } from "@/modules/tasks/defaults";
 import { PERSONAL_WORKSPACE_NAME } from "@/modules/workspaces/workspaces.constant";
 
 type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -23,4 +24,5 @@ export const createPersonalWorkspace = async (
   await tx
     .insert(workspaceMembers)
     .values({ workspaceId: created.id, userId: user.id, role: "owner" });
+  await seedWorkspaceDefaults(tx, created.id);
 };

@@ -4,3 +4,4 @@ export * from "@/models/session.model";
 export * from "@/models/user.model";
 export * from "@/models/user-settings.model";
 export * from "@/models/workspace.model";
+export * from "@/models/task.model";

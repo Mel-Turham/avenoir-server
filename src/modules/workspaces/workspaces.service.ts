@@ -18,7 +18,13 @@ import { deleteImage, uploadImage } from "@/lib/cloudinary";
 import { type ErrorDetail, HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import {
+  type PaginationQuery,
+  pageMeta,
+  pageOffset,
+} from "@/lib/pagination";
+import {
   type InvitationStatus,
+  tasks,
   type User,
   users,
   type WorkspaceInvitation,
@@ -37,10 +43,12 @@ import {
   toPublicWorkspace,
   toReceivedInvitation,
 } from "@/modules/workspaces/workspaces.mapper";
+import { seedWorkspaceDefaults } from "@/modules/tasks/defaults";
 import { createPersonalWorkspace } from "@/modules/workspaces/personal-workspace";
 import { INVITATION_TTL_MS } from "@/modules/workspaces/workspaces.constant";
 import type {
   CreateWorkspaceInput,
+  InvitationListQuery,
   InvitationStatusFilter,
   InviteInput,
   UpdateMemberInput,
@@ -59,7 +67,7 @@ const canManageMembers = (role: WorkspaceRole) =>
 const invitationExpiry = (from: Date) =>
   new Date(from.getTime() + INVITATION_TTL_MS);
 
-const getAccess = async (workspaceId: string, userId: string) => {
+export const getAccess = async (workspaceId: string, userId: string) => {
   const [row] = await db
     .select({ workspace: workspaces, membership: workspaceMembers })
     .from(workspaceMembers)
@@ -126,7 +134,10 @@ export const ensurePersonalWorkspace = async (userId: string) => {
   await db.transaction((tx) => createPersonalWorkspace(tx, user));
 };
 
-export const listWorkspacesService = async (userId: string) => {
+export const listWorkspacesService = async (
+  userId: string,
+  page: PaginationQuery,
+) => {
   await ensurePersonalWorkspace(userId);
 
   const memberCount = db
@@ -148,9 +159,24 @@ export const listWorkspacesService = async (userId: string) => {
     .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
     .innerJoin(memberCount, eq(memberCount.workspaceId, workspaces.id))
     .where(eq(workspaceMembers.userId, userId))
-    .orderBy(desc(sql`${workspaces.kind} = 'personal'`), asc(workspaces.createdAt));
+    .orderBy(
+      desc(sql`${workspaces.kind} = 'personal'`),
+      asc(workspaces.createdAt),
+      asc(workspaces.id),
+    )
+    .limit(page.limit)
+    .offset(pageOffset(page));
+  const total = await db.$count(
+    workspaceMembers,
+    eq(workspaceMembers.userId, userId),
+  );
 
-  return rows.map((r) => toPublicWorkspace(r.workspace, r.role, r.memberCount));
+  return {
+    workspaces: rows.map((r) =>
+      toPublicWorkspace(r.workspace, r.role, r.memberCount),
+    ),
+    pagination: pageMeta(page, total),
+  };
 };
 
 export const createWorkspaceService = async (
@@ -168,6 +194,7 @@ export const createWorkspaceService = async (
     await tx
       .insert(workspaceMembers)
       .values({ workspaceId: created.id, userId, role: "owner" });
+    await seedWorkspaceDefaults(tx, created.id);
     return created;
   });
 
@@ -306,19 +333,27 @@ const toMemberPayload = (user: User, membership: WorkspaceMember) => ({
 export const listMembersService = async (
   userId: string,
   workspaceId: string,
+  page: PaginationQuery,
 ) => {
   await getAccess(workspaceId, userId);
 
-  const rows = await db
-    .select({ user: users, membership: workspaceMembers })
-    .from(workspaceMembers)
-    .innerJoin(users, eq(users.id, workspaceMembers.userId))
-    .where(eq(workspaceMembers.workspaceId, workspaceId))
-    .orderBy(asc(workspaceMembers.joinedAt));
+  const where = eq(workspaceMembers.workspaceId, workspaceId);
+  const [rows, total] = await Promise.all([
+    db
+      .select({ user: users, membership: workspaceMembers })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(where)
+      .orderBy(asc(workspaceMembers.joinedAt), asc(workspaceMembers.userId))
+      .limit(page.limit)
+      .offset(pageOffset(page)),
+    db.$count(workspaceMembers, where),
+  ]);
 
   return {
     members: rows.map((r) => toMember(r.user, r.membership)),
     memberships: rows.map((r) => toMembership(r.membership)),
+    pagination: pageMeta(page, total),
   };
 };
 
@@ -385,14 +420,22 @@ export const removeMemberService = async (
     throw new HttpError(403, FORBIDDEN);
   }
 
-  await db
-    .delete(workspaceMembers)
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.userId, memberId),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    await tx
+      .update(tasks)
+      .set({ assigneeId: null })
+      .where(
+        and(eq(tasks.workspaceId, workspaceId), eq(tasks.assigneeId, memberId)),
+      );
+    await tx
+      .delete(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, memberId),
+        ),
+      );
+  });
 };
 
 const STATUS_ERRORS: Record<Exclude<InvitationStatus, "pending">, string> = {
@@ -448,20 +491,27 @@ const statusFilter = (status: InvitationStatusFilter | undefined, now: Date) => 
 export const listInvitationsService = async (
   userId: string,
   workspaceId: string,
-  status?: InvitationStatusFilter,
+  { status, ...page }: InvitationListQuery,
 ) => {
   await getManagerAccess(workspaceId, userId);
-  const rows = await db
-    .select()
-    .from(workspaceInvitations)
-    .where(
-      and(
-        eq(workspaceInvitations.workspaceId, workspaceId),
-        statusFilter(status, new Date()),
-      ),
-    )
-    .orderBy(desc(workspaceInvitations.invitedAt));
-  return rows.map(toInvitation);
+  const where = and(
+    eq(workspaceInvitations.workspaceId, workspaceId),
+    statusFilter(status, new Date()),
+  );
+  const [rows, total] = await Promise.all([
+    db
+      .select()
+      .from(workspaceInvitations)
+      .where(where)
+      .orderBy(desc(workspaceInvitations.invitedAt), asc(workspaceInvitations.id))
+      .limit(page.limit)
+      .offset(pageOffset(page)),
+    db.$count(workspaceInvitations, where),
+  ]);
+  return {
+    invitations: rows.map(toInvitation),
+    pagination: pageMeta(page, total),
+  };
 };
 
 const loadInviter = (userId: string) =>
@@ -775,20 +825,30 @@ export const acceptInvitationService = async (userId: string, token: string) =>
 export const declineInvitationService = async (token: string) =>
   decline(await findByToken(token));
 
-export const listReceivedInvitationsService = async (userId: string) => {
+export const listReceivedInvitationsService = async (
+  userId: string,
+  page: PaginationQuery,
+) => {
   const user = await loadInvitee(userId);
-  const rows = await selectReceived()
-    .where(
-      and(
-        eq(workspaceInvitations.email, user.email),
-        eq(workspaceInvitations.status, "pending"),
-        gt(workspaceInvitations.expiresAt, new Date()),
-      ),
-    )
-    .orderBy(desc(workspaceInvitations.invitedAt));
-  return rows.map((r) =>
-    toReceivedInvitation(r.invitation, r.workspace, r.inviterName),
+  const where = and(
+    eq(workspaceInvitations.email, user.email),
+    eq(workspaceInvitations.status, "pending"),
+    gt(workspaceInvitations.expiresAt, new Date()),
   );
+  const [rows, total] = await Promise.all([
+    selectReceived()
+      .where(where)
+      .orderBy(desc(workspaceInvitations.invitedAt), asc(workspaceInvitations.id))
+      .limit(page.limit)
+      .offset(pageOffset(page)),
+    db.$count(workspaceInvitations, where),
+  ]);
+  return {
+    invitations: rows.map((r) =>
+      toReceivedInvitation(r.invitation, r.workspace, r.inviterName),
+    ),
+    pagination: pageMeta(page, total),
+  };
 };
 
 export const acceptReceivedInvitationService = async (

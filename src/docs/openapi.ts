@@ -6,13 +6,17 @@ import {
   TAG_DESCRIPTIONS,
 } from "@/docs/descriptions";
 import {
+  categorySchema,
   errorSchema,
   invitationSchema,
   memberSchema,
   membershipSchema,
+  paginationSchema,
   receivedInvitationSchema,
   settingsSchema,
   signUpUserSchema,
+  taskColumnSchema,
+  taskSchema,
   userSchema,
   workspaceSchema,
 } from "@/docs/schemas";
@@ -43,6 +47,22 @@ import {
   updateWorkspaceSchema,
   workspaceParamsSchema,
 } from "@/modules/workspaces/workspaces.schema";
+import { paginationQuerySchema } from "@/lib/pagination";
+import {
+  categoryParamsSchema,
+  columnParamsSchema,
+  createCategorySchema,
+  createColumnSchema,
+  createTaskSchema,
+  moveColumnSchema,
+  moveTaskSchema,
+  sortColumnSchema,
+  taskListQuerySchema,
+  taskParamsSchema,
+  updateCategorySchema,
+  updateColumnSchema,
+  updateTaskSchema,
+} from "@/modules/tasks/tasks.schema";
 import { REFRESH_COOKIE } from "@/utils/cookies";
 
 type JsonSchema = Record<string, unknown>;
@@ -65,6 +85,10 @@ const COMPONENTS = {
   Membership: membershipSchema,
   Invitation: invitationSchema,
   ReceivedInvitation: receivedInvitationSchema,
+  TaskColumn: taskColumnSchema,
+  Category: categorySchema,
+  Task: taskSchema,
+  Pagination: paginationSchema,
   Error: errorSchema,
 } as const;
 
@@ -78,6 +102,9 @@ const success = (properties: Record<string, JsonSchema>) => ({
   properties: { status: { const: "success" }, ...properties },
   required: ["status", ...Object.keys(properties)],
 });
+
+const paginated = (properties: Record<string, JsonSchema>) =>
+  success({ ...properties, pagination: ref("Pagination") });
 
 const message = { type: "string" };
 
@@ -449,9 +476,10 @@ const operations: Operation[] = [
     tag: "Invitations reçues",
     summary: "Mes invitations en attente",
     auth: true,
+    query: paginationQuerySchema,
     ok: {
       description: "Invitations adressées à mon email, en attente et valides",
-      schema: success({ invitations: arrayOf("ReceivedInvitation") }),
+      schema: paginated({ invitations: arrayOf("ReceivedInvitation") }),
     },
   },
   {
@@ -489,9 +517,10 @@ const operations: Operation[] = [
     summary: "Mes espaces",
     description: "L'espace personnel en premier. Il est créé s'il manque.",
     auth: true,
+    query: paginationQuerySchema,
     ok: {
       description: "Espaces dont je suis membre",
-      schema: success({ workspaces: arrayOf("Workspace") }),
+      schema: paginated({ workspaces: arrayOf("Workspace") }),
     },
   },
   {
@@ -588,9 +617,10 @@ const operations: Operation[] = [
     description: "`members[i]` et `memberships[i]` décrivent la même personne.",
     auth: true,
     params: workspaceParamsSchema,
+    query: paginationQuerySchema,
     ok: {
       description: "Membres et rôles",
-      schema: success({
+      schema: paginated({
         members: arrayOf("Member"),
         memberships: arrayOf("Membership"),
       }),
@@ -651,7 +681,7 @@ const operations: Operation[] = [
     query: invitationListQuerySchema,
     ok: {
       description: "Invitations",
-      schema: success({ invitations: arrayOf("Invitation") }),
+      schema: paginated({ invitations: arrayOf("Invitation") }),
     },
     errors: [403, 404],
   },
@@ -701,6 +731,223 @@ const operations: Operation[] = [
       schema: success({ invitation: ref("Invitation") }),
     },
     errors: [403, 404, 409, 410],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/task-columns",
+    tag: "Boards",
+    summary: "Boards d'un espace",
+    description: "Dans l'ordre d'affichage du tableau, de gauche à droite.",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: paginationQuerySchema,
+    ok: {
+      description: "Boards",
+      schema: paginated({ taskColumns: arrayOf("TaskColumn") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/task-columns",
+    tag: "Boards",
+    summary: "Créer un board",
+    description:
+      "Ajouté à la fin du tableau. L'`id` est généré à partir du nom (`Terminé` donne `termine`, puis `termine_2` si l'id est déjà pris). Par défaut : couleur `blue`, icône `bookmark`.",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: createColumnSchema,
+    ok: {
+      status: 201,
+      description: "Board créé",
+      schema: success({ taskColumn: ref("TaskColumn") }),
+    },
+    errors: [404, 409],
+  },
+  {
+    method: "patch",
+    path: "/workspaces/:workspaceId/task-columns/:columnId",
+    tag: "Boards",
+    summary: "Modifier un board",
+    description: "Nom, couleur ou icône. L'`id` ne change pas, les tâches restent dans le board.",
+    auth: true,
+    params: columnParamsSchema,
+    body: updateColumnSchema,
+    ok: {
+      description: "Board modifié",
+      schema: success({ taskColumn: ref("TaskColumn") }),
+    },
+    errors: [404, 409],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/task-columns/:columnId/move",
+    tag: "Boards",
+    summary: "Déplacer un board",
+    description: "Place le board avant `beforeId`, ou à la fin avec `beforeId: null`. Renvoie tous les boards dans leur nouvel ordre.",
+    auth: true,
+    params: columnParamsSchema,
+    body: moveColumnSchema,
+    ok: {
+      description: "Nouvel ordre des boards",
+      schema: success({ taskColumns: arrayOf("TaskColumn") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/task-columns/:columnId/sort",
+    tag: "Boards",
+    summary: "Trier les tâches d'un board",
+    description: "Réordonne durablement les tâches du board : par priorité (haute, moyenne, basse) ou par échéance (les tâches sans date à la fin). Le tri est stable : à égalité, l'ordre actuel est conservé.",
+    auth: true,
+    params: columnParamsSchema,
+    body: sortColumnSchema,
+    ok: {
+      description: "Board trié",
+      schema: success({ taskColumn: ref("TaskColumn"), sortedTasks: { type: "integer" } }),
+    },
+    errors: [404],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/categories",
+    tag: "Catégories",
+    summary: "Catégories d'un espace",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: paginationQuerySchema,
+    ok: {
+      description: "Catégories",
+      schema: paginated({ categories: arrayOf("Category") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/categories",
+    tag: "Catégories",
+    summary: "Créer une catégorie",
+    description: "L'`id` est généré à partir du nom (`Projet Alpha` donne `cat-projet-alpha`). Couleur `blue` par défaut. Le nom doit être unique dans l'espace.",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: createCategorySchema,
+    ok: {
+      status: 201,
+      description: "Catégorie créée",
+      schema: success({ category: ref("Category") }),
+    },
+    errors: [404, 409],
+  },
+  {
+    method: "patch",
+    path: "/workspaces/:workspaceId/categories/:categoryId",
+    tag: "Catégories",
+    summary: "Modifier une catégorie",
+    description: "`description` s'efface avec `\"\"` ou `null`.",
+    auth: true,
+    params: categoryParamsSchema,
+    body: updateCategorySchema,
+    ok: {
+      description: "Catégorie modifiée",
+      schema: success({ category: ref("Category") }),
+    },
+    errors: [404, 409],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/categories/:categoryId",
+    tag: "Catégories",
+    summary: "Supprimer une catégorie",
+    description: "Ses tâches passent dans la première catégorie restante. Impossible de supprimer la dernière catégorie de l'espace.",
+    auth: true,
+    params: categoryParamsSchema,
+    ok: {
+      description: "Catégorie supprimée",
+      schema: success({
+        fallbackCategoryId: { type: "string", description: "Catégorie qui reçoit les tâches" },
+        movedTasks: { type: "integer", description: "Nombre de tâches déplacées" },
+      }),
+    },
+    errors: [400, 404],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/tasks",
+    tag: "Tâches",
+    summary: "Tâches d'un espace",
+    description: "Triées par board puis par position dans le board. Filtres combinables, identiques à ceux du front : recherche dans le titre (`q`), échéance (`due`), assigné, priorité et catégorie. Avec `status`, renvoie un seul board. Les échéances sont calculées dans le fuseau horaire de l'utilisateur connecté.",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: taskListQuerySchema,
+    ok: {
+      description: "Tâches",
+      schema: paginated({ tasks: arrayOf("Task") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/tasks",
+    tag: "Tâches",
+    summary: "Créer une tâche",
+    description: "Seul `title` est obligatoire, comme dans l'ajout rapide du front : la tâche va alors dans le premier board, avec la première catégorie et la priorité `medium`. Il faut que l'espace ait au moins un board. La nouvelle tâche est placée en haut de son board. `assigneeId` doit être un membre de l'espace.",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: createTaskSchema,
+    ok: {
+      status: 201,
+      description: "Tâche créée",
+      schema: success({ task: ref("Task") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/tasks/:taskId",
+    tag: "Tâches",
+    summary: "Détail d'une tâche",
+    auth: true,
+    params: taskParamsSchema,
+    ok: { description: "Tâche", schema: success({ task: ref("Task") }) },
+    errors: [404],
+  },
+  {
+    method: "patch",
+    path: "/workspaces/:workspaceId/tasks/:taskId",
+    tag: "Tâches",
+    summary: "Modifier une tâche",
+    description: "Envoyez uniquement les champs à modifier. Retirer la date (`dueDate: null`) retire aussi l'heure. Changer de `status` place la tâche en haut du nouveau board ; pour la placer précisément, utilisez `/move`.",
+    auth: true,
+    params: taskParamsSchema,
+    body: updateTaskSchema,
+    ok: { description: "Tâche modifiée", schema: success({ task: ref("Task") }) },
+    errors: [404],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/tasks/:taskId",
+    tag: "Tâches",
+    summary: "Supprimer une tâche",
+    auth: true,
+    params: taskParamsSchema,
+    ok: { status: 204, description: "Tâche supprimée" },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/tasks/:taskId/move",
+    tag: "Tâches",
+    summary: "Déplacer une tâche",
+    description: "Glisser-déposer du tableau : place la tâche dans le board `status`, juste avant la tâche `beforeId`, ou à la fin du board avec `beforeId: null`. `beforeId` doit être une tâche du board de destination.",
+    auth: true,
+    params: taskParamsSchema,
+    body: moveTaskSchema,
+    ok: { description: "Tâche déplacée", schema: success({ task: ref("Task") }) },
+    errors: [404],
   },
 
   {

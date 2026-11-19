@@ -52,6 +52,14 @@ export const API_DESCRIPTION = md(
   "| `429` | Trop de requêtes : attendez avant de réessayer |",
   "| `502` | Le service d'images (Cloudinary) n'a pas répondu |",
   "",
+  "## Pagination",
+  "",
+  "Toutes les routes `GET` qui renvoient une liste sont paginées avec `?page=1&limit=20` : `page` commence à 1, `limit` vaut 20 par défaut et 100 au maximum. La réponse contient un objet `pagination` :",
+  "",
+  "```json",
+  '{ "page": 1, "limit": 20, "total": 42, "totalPages": 3 }',
+  "```",
+  "",
   "## Limites de requêtes",
   "",
   "Une limite globale s'applique par adresse IP. Les actions sensibles ont leur propre limite : tentatives de connexion, envois d'emails, changement de mot de passe, suppression de compte, invitations et uploads d'images. Les en-têtes `RateLimit` indiquent le quota restant.",
@@ -128,6 +136,33 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "",
     "Les invitations ne sont jamais supprimées : l'historique est consultable avec le filtre `status`. Une invitation expirée sans réponse peut encore être renvoyée ou révoquée, et il est possible de réinviter une personne qui a refusé.",
   ),
+  Boards: md(
+    "Les colonnes du tableau des tâches, propres à chaque espace.",
+    "",
+    "Comme sur Trello, chaque équipe construit son propre workflow : un espace démarre sans board, et ses membres créent les boards dont ils ont besoin (par exemple « À faire », « En cours », « Fait »). On peut ensuite les renommer, changer leur couleur et leur icône, et les réordonner.",
+    "",
+    "Il faut au moins un board pour créer des tâches.",
+    "",
+    "L'`id` d'un board est un slug de son nom (`in_progress`) : c'est la valeur du champ `status` des tâches qu'il contient.",
+  ),
+  "Catégories": md(
+    "Les catégories servent à classer les tâches (et plus tard les événements du calendrier).",
+    "",
+    "Chaque espace commence avec six catégories : Réunion, Travail concentré, Client, Personnel, Sport et Congé. Leurs `id` (`cat-meeting`, `cat-focus`…) sont ceux du front, qui y associe une icône.",
+    "",
+    "Une tâche a toujours une catégorie : supprimer une catégorie déplace ses tâches dans une autre, et la dernière catégorie d'un espace ne peut pas être supprimée.",
+  ),
+  "Tâches": md(
+    "Les tâches d'un espace, rangées dans des boards.",
+    "",
+    "Tous les membres de l'espace peuvent créer, modifier, déplacer et supprimer des tâches. Une tâche peut être assignée à un membre de l'espace ; retirer ce membre le désassigne de ses tâches.",
+    "",
+    "**Terminée** : `completed` est indépendant du board. Cocher une tâche ne la déplace pas : elle reste dans son board jusqu'à ce qu'on la déplace, selon le workflow de l'équipe. Le filtre `due=overdue` ignore les tâches terminées.",
+    "",
+    "**Ordre** : une nouvelle tâche arrive en haut de son board. Le glisser-déposer passe par `/move` (avant une tâche ou en fin de board), et le tri d'un board par `/task-columns/{columnId}/sort`.",
+    "",
+    "**Échéance** : `dueDate` au format `AAAA-MM-JJ`, et `dueTime` (`HH:MM`) seulement si une date est définie. Les champs vides ne sont pas renvoyés, comme dans le type `Task` du front.",
+  ),
   "Lien d'invitation": md(
     "Les routes appelées depuis le lien reçu par email (page `/invite?token=…` du front).",
     "",
@@ -160,6 +195,12 @@ export const OPERATION_DESCRIPTIONS: Record<string, string> = {
     "Refuse l'invitation : elle passe au statut `declined` et l'owner ou les admins de l'espace la voient dans l'historique. La personne peut être réinvitée plus tard.",
   "GET /workspaces/{workspaceId}":
     "Renvoie l'espace avec votre rôle (`myRole`) et le nombre de membres. Répond `404` si vous n'en êtes pas membre.",
+  "GET /workspaces/{workspaceId}/categories":
+    "Dans l'ordre d'affichage : d'abord les catégories par défaut, puis celles créées ensuite.",
+  "GET /workspaces/{workspaceId}/tasks/{taskId}":
+    "Renvoie une tâche de l'espace. Répond `404` si la tâche n'existe pas ou appartient à un autre espace.",
+  "DELETE /workspaces/{workspaceId}/tasks/{taskId}":
+    "Suppression définitive. Tout membre de l'espace peut supprimer une tâche.",
   "GET /workspaces/{workspaceId}/members/{memberId}":
     "Identité du membre et son rôle dans cet espace. Seules les informations destinées aux autres membres sont renvoyées.",
 };
@@ -173,5 +214,9 @@ export const SCHEMA_DESCRIPTIONS: Record<string, string> = {
   Membership: "Rôle d'un membre dans l'espace et date à laquelle il l'a rejoint. `memberId` correspond à `Member.id`.",
   Invitation: "Invitation vue par l'owner et les admins de l'espace.",
   ReceivedInvitation: "Invitation vue par la personne invitée, avec l'espace concerné et le nom de la personne qui invite.",
+  TaskColumn: "Board (colonne) du tableau des tâches.",
+  Category: "Catégorie de tâches.",
+  Task: "Tâche d'un espace. `description`, `dueDate`, `dueTime` et `assigneeId` sont absents quand ils ne sont pas renseignés.",
+  Pagination: "Position dans une liste paginée.",
   Error: "Réponse d'erreur commune à toutes les routes.",
 };
