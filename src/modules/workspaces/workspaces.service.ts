@@ -40,6 +40,13 @@ import {
   announceMemberRemoved,
   removeFromWorkspaceConversations,
 } from "@/modules/chat/chat.service";
+import {
+  notifyInvitations,
+  notifyMemberJoined,
+  notifySafely,
+  removeInvitationNotifications,
+  updateInvitationNotifications,
+} from "@/modules/notifications/notifications.service";
 import { sendInvitationEmail } from "@/modules/workspaces/emails/send-invitation-email";
 import {
   invitationStatus,
@@ -659,6 +666,7 @@ export const sendInvitationsService = async (
       }),
     ),
   );
+  notifySafely(() => notifyInvitations(created, workspace, userId));
 
   return created.map(toInvitation);
 };
@@ -734,6 +742,7 @@ export const revokeInvitationService = async (
     )
     .returning();
   if (!invitation) throw new HttpError(409, CHANGED);
+  notifySafely(() => removeInvitationNotifications(invitation.id));
   return toInvitation(invitation);
 };
 
@@ -821,6 +830,10 @@ const accept = async (userId: string, { invitation, workspace }: ReceivedRow) =>
       .values({ workspaceId: workspace.id, userId, role: invitation.role })
       .onConflictDoNothing();
   });
+  notifySafely(async () => {
+    await updateInvitationNotifications(invitation.id, "accepted");
+    await notifyMemberJoined(workspace.id, userId, invitation.role);
+  });
 
   return getWorkspaceService(userId, workspace.id);
 };
@@ -830,6 +843,7 @@ const decline = async ({ invitation, workspace, inviterName }: ReceivedRow) => {
   const updated = await db.transaction((tx) =>
     respond(tx, invitation, "declined"),
   );
+  notifySafely(() => updateInvitationNotifications(invitation.id, "declined"));
   return toReceivedInvitation(updated, workspace, inviterName);
 };
 
