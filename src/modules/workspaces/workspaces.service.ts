@@ -646,9 +646,7 @@ export const sendInvitationsService = async (
         workspaceName: workspace.name,
         inviterName: inviter.name ?? inviter.email,
         role: invitation.role,
-        message: invitation.message,
         expiresAt: invitation.expiresAt,
-        timeZone: inviter.timezone,
       }).catch((err) => {
         logger.error({ err }, "Failed to send workspace invitation email");
       }),
@@ -702,9 +700,7 @@ export const resendInvitationService = async (
     workspaceName: workspace.name,
     inviterName: inviter?.name ?? inviter?.email ?? null,
     role: invitation.role,
-    message: invitation.message,
     expiresAt: invitation.expiresAt,
-    timeZone: inviter?.timezone,
   }).catch((err) => {
     logger.error({ err }, "Failed to resend workspace invitation email");
   });
