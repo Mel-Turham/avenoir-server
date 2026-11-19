@@ -23,6 +23,8 @@ import {
   pageOffset,
 } from "@/lib/pagination";
 import {
+  eventAttendees,
+  events,
   type InvitationStatus,
   tasks,
   type User,
@@ -421,6 +423,20 @@ export const removeMemberService = async (
   }
 
   await db.transaction(async (tx) => {
+    await tx
+      .delete(eventAttendees)
+      .where(
+        and(
+          eq(eventAttendees.userId, memberId),
+          inArray(
+            eventAttendees.eventId,
+            tx
+              .select({ id: events.id })
+              .from(events)
+              .where(eq(events.workspaceId, workspaceId)),
+          ),
+        ),
+      );
     await tx
       .update(tasks)
       .set({ assigneeId: null })

@@ -57,6 +57,13 @@
       "when": 1795089123784,
       "tag": "0007_swift_rocket_racer",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795094913367,
+      "tag": "0008_glamorous_romulus",
+      "breakpoints": true
     }
   ]
 }

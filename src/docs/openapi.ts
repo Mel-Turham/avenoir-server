@@ -8,9 +8,11 @@ import {
 import {
   categorySchema,
   errorSchema,
+  eventSchema,
   invitationSchema,
   memberSchema,
   membershipSchema,
+  memberStatsSchema,
   paginationSchema,
   receivedInvitationSchema,
   settingsSchema,
@@ -48,6 +50,12 @@ import {
   workspaceParamsSchema,
 } from "@/modules/workspaces/workspaces.schema";
 import { paginationQuerySchema } from "@/lib/pagination";
+import {
+  createEventSchema,
+  eventListQuerySchema,
+  eventParamsSchema,
+  updateEventSchema,
+} from "@/modules/events/events.schema";
 import {
   categoryParamsSchema,
   columnParamsSchema,
@@ -88,6 +96,8 @@ const COMPONENTS = {
   TaskColumn: taskColumnSchema,
   Category: categorySchema,
   Task: taskSchema,
+  Event: eventSchema,
+  MemberStats: memberStatsSchema,
   Pagination: paginationSchema,
   Error: errorSchema,
 } as const;
@@ -861,7 +871,7 @@ const operations: Operation[] = [
     path: "/workspaces/:workspaceId/categories/:categoryId",
     tag: "Catégories",
     summary: "Supprimer une catégorie",
-    description: "Ses tâches passent dans la première catégorie restante. Impossible de supprimer la dernière catégorie de l'espace.",
+    description: "Ses tâches et ses événements passent dans la première catégorie restante. Impossible de supprimer la dernière catégorie de l'espace.",
     auth: true,
     params: categoryParamsSchema,
     ok: {
@@ -869,6 +879,7 @@ const operations: Operation[] = [
       schema: success({
         fallbackCategoryId: { type: "string", description: "Catégorie qui reçoit les tâches" },
         movedTasks: { type: "integer", description: "Nombre de tâches déplacées" },
+        movedEvents: { type: "integer", description: "Nombre d'événements déplacés" },
       }),
     },
     errors: [400, 404],
@@ -947,6 +958,99 @@ const operations: Operation[] = [
     params: taskParamsSchema,
     body: moveTaskSchema,
     ok: { description: "Tâche déplacée", schema: success({ task: ref("Task") }) },
+    errors: [404],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/events",
+    tag: "Calendrier",
+    summary: "Événements d'un espace",
+    description: "Pour afficher une vue jour, semaine ou mois, passez la période avec `from` et `to` : la liste contient les événements qui la chevauchent, y compris ceux qui ont commencé avant. Un événement « toute la journée » couvre ses jours de début à fin inclus. Triés par début, les événements « toute la journée » en premier. Filtres : participant, catégorie, statut et recherche dans le titre.",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: eventListQuerySchema,
+    ok: {
+      description: "Événements",
+      schema: paginated({ events: arrayOf("Event") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/events",
+    tag: "Calendrier",
+    summary: "Créer un événement",
+    description: "Tout membre de l'espace peut créer un événement. Sans `attendeeIds`, le créateur est le seul participant ; les participants doivent être membres de l'espace. Sans `categoryId`, la première catégorie de l'espace est utilisée. Un événement à heure fixe doit finir après son début ; un événement « toute la journée » peut finir le jour même.",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: createEventSchema,
+    ok: {
+      status: 201,
+      description: "Événement créé",
+      schema: success({ event: ref("Event") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/events/:eventId",
+    tag: "Calendrier",
+    summary: "Détail d'un événement",
+    description: "`canEdit` indique si l'utilisateur connecté peut modifier ou supprimer l'événement.",
+    auth: true,
+    params: eventParamsSchema,
+    ok: { description: "Événement", schema: success({ event: ref("Event") }) },
+    errors: [404],
+  },
+  {
+    method: "patch",
+    path: "/workspaces/:workspaceId/events/:eventId",
+    tag: "Calendrier",
+    summary: "Modifier un événement",
+    description: "Réservé à la personne qui a créé l'événement, à l'owner et aux admins. Envoyez uniquement les champs à modifier ; `attendeeIds` remplace la liste complète des participants. Pour annuler sans supprimer, passez `status: \"cancelled\"`.",
+    auth: true,
+    params: eventParamsSchema,
+    body: updateEventSchema,
+    ok: { description: "Événement modifié", schema: success({ event: ref("Event") }) },
+    errors: [403, 404],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/events/:eventId",
+    tag: "Calendrier",
+    summary: "Supprimer un événement",
+    description: "Réservé à la personne qui a créé l'événement, à l'owner et aux admins. Suppression définitive.",
+    auth: true,
+    params: eventParamsSchema,
+    ok: { status: 204, description: "Événement supprimé" },
+    errors: [403, 404],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/team-stats",
+    tag: "Équipe",
+    summary: "Disponibilité et charge des membres",
+    description: "Les indicateurs de la page Équipe, un par membre, dans l'ordre de la liste des membres. La semaine suit le réglage `weekStartsOn` et le fuseau horaire de l'utilisateur connecté ; `week.days` contient ses sept dates.",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: paginationQuerySchema,
+    ok: {
+      description: "Statistiques d'équipe",
+      schema: paginated({
+        stats: arrayOf("MemberStats"),
+        week: {
+          type: "object",
+          properties: {
+            start: { type: "string", format: "date-time" },
+            end: { type: "string", format: "date-time" },
+            days: { type: "array", items: { type: "string", format: "date" } },
+          },
+          required: ["start", "end", "days"],
+        },
+      }),
+    },
     errors: [404],
   },
 
