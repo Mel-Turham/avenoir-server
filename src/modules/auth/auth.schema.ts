@@ -7,7 +7,7 @@ const emailSchema = z
   .max(254, "email_too_long")
   .toLowerCase()
   .pipe(z.email("email_invalid"));
-const passwordSchema = z
+export const passwordSchema = z
   .string()
   .trim()
   .min(8, "Utilisez au moins 8 caractères.")
@@ -57,7 +57,7 @@ export const verifyResetCodeSchema = z.strictObject({
 });
 export type VerifyResetCodeInput = z.infer<typeof verifyResetCodeSchema>;
 
-const isValidTimeZone = (value: string) => {
+export const isValidTimeZone = (value: string) => {
   try {
     new Intl.DateTimeFormat("fr-FR", { timeZone: value });
     return true;

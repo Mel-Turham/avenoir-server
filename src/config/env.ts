@@ -42,6 +42,10 @@ const envSchema = z.object({
   RESEND_TEMPLATE_WELCOME_EMAIL: z.string(),
   RESEND_TEMPLATE_RESET_CODE_EMAIL: z.string(),
   RESEND_TEMPLATE_PASSWORD_CHANGE_EMAIL: z.string(),
+  CLOUDINARY_CLOUD_NAME: z.string().min(1),
+  CLOUDINARY_API_KEY: z.string().min(1),
+  CLOUDINARY_API_SECRET: z.string().min(1),
+  CLOUDINARY_FOLDER: z.string().default("avenoir"),
 });
 
 const parsed = envSchema.safeParse(process.env);

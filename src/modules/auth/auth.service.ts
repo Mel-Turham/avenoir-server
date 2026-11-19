@@ -38,29 +38,17 @@ import {
   verifyPassword,
 } from "@/utils";
 import { generateOtp, hashOtp, safeEqual } from "@/utils/otp";
+import { toPublicUser } from "@/modules/users/users.mapper";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type SessionMeta = {
+export type SessionMeta = {
   userAgent?: string;
   ip?: string;
 };
 
-export const toPublicUser = (user: typeof users.$inferSelect) => {
-  return {
-    id: user.id,
-    email: user.email,
-    emailVerified: user.emailVerified,
-    name: user.name,
-    username: user.username,
-    userAvatar: user.userAvatar,
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
-  };
-};
-
 // creation de la session
 
-const createSession = async (
+export const createSession = async (
   tx: typeof db | Tx,
   userId: string,
   meta: SessionMeta,
