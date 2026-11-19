@@ -121,3 +121,10 @@ export const chatUploadLimiter = createLimiter({
   keyGenerator: (req) => req.userId ?? ipKey(req),
   message: "Trop de fichiers envoyés, réessayez plus tard.",
 });
+
+export const pushSubscriptionLimiter = createLimiter({
+  windowMs: HOUR,
+  limit: 30,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop d'abonnements, réessayez plus tard.",
+});

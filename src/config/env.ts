@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+const blankAsUndefined = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema);
+
 const envSchema = z.object({
   PORT: z.coerce.number().default(8080),
   NODE_ENV: z
@@ -51,6 +54,16 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().min(1),
   CLOUDINARY_API_SECRET: z.string().min(1),
   CLOUDINARY_FOLDER: z.string().default("avenoir"),
+  VAPID_PUBLIC_KEY: blankAsUndefined(z.string().optional()),
+  VAPID_PRIVATE_KEY: blankAsUndefined(z.string().optional()),
+  VAPID_SUBJECT: blankAsUndefined(
+    z
+      .string()
+      .regex(/^(mailto:|https:\/\/)/, "VAPID_SUBJECT doit commencer par mailto: ou https://")
+      .optional(),
+  ),
+  JOBS_ENABLED: z.stringbool().default(true),
+  DIGEST_HOUR: z.coerce.number().int().min(0).max(23).default(7),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -2,6 +2,7 @@ import { app } from "@/app";
 import { client } from "@/config/db";
 import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
+import { startJobs, stopJobs } from "@/jobs";
 import { createSocketServer } from "@/socket";
 
 const server = app.listen(env.PORT, () => {
@@ -9,9 +10,11 @@ const server = app.listen(env.PORT, () => {
 });
 
 const io = createSocketServer(server);
+startJobs();
 
 const shutdown = (signal: string) => {
   logger.info(`${signal} reçu, arrêt du serveur...`);
+  stopJobs();
   io.close();
   server.close(async () => {
     await client.end();

@@ -33,6 +33,11 @@ import type {
   UpdateConversationInput,
   UploadMetaInput,
 } from "@/modules/chat/chat.schema";
+import {
+  markConversationNotificationsRead,
+  notifyNewMessage,
+  notifySafely,
+} from "@/modules/notifications/notifications.service";
 import { getAccess } from "@/modules/workspaces/workspaces.service";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -418,6 +423,7 @@ export const markReadService = async (
   workspaceId?: string,
 ) => {
   await conversationAccess(userId, conversationId, workspaceId);
+  notifySafely(() => markConversationNotificationsRead(userId, conversationId));
   const [row] = await db
     .update(conversationMembers)
     .set({ lastReadAt: sql`greatest(${conversationMembers.lastReadAt}, now())` })
@@ -507,7 +513,7 @@ export const sendMessageService = async (
   input: SendMessageInput,
   workspaceId?: string,
 ) => {
-  await conversationAccess(userId, conversationId, workspaceId);
+  const { conversation } = await conversationAccess(userId, conversationId, workspaceId);
   if (input.link && !linkMatchesBody(input.link.url, input.body)) {
     throw fieldError("link.url", "Le lien doit figurer dans le message.");
   }
@@ -568,6 +574,17 @@ export const sendMessageService = async (
     message: payload,
     ...(input.clientId ? { clientId: input.clientId } : {}),
   });
+  notifySafely(() =>
+    notifyNewMessage({
+      workspaceId: conversation.workspaceId,
+      conversationId,
+      conversationName: conversation.kind === "group" ? conversation.name : null,
+      authorId: userId,
+      recipientIds: (members.get(conversationId) ?? []).map((m) => m.userId),
+      body: payload.body,
+      attachmentKinds: payload.attachments.map((a) => a.kind),
+    }),
+  );
   return payload;
 };
 

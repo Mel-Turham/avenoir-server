@@ -71,6 +71,13 @@
       "when": 1795123281416,
       "tag": "0009_aberrant_black_bolt",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795125570102,
+      "tag": "0010_noisy_menace",
+      "breakpoints": true
     }
   ]
 }

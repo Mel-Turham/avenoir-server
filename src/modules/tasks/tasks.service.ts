@@ -24,6 +24,11 @@ import {
   users,
   workspaceMembers,
 } from "@/models";
+import {
+  notifySafely,
+  notifyTaskAssigned,
+  notifyTaskCompleted,
+} from "@/modules/notifications/notifications.service";
 import { PRIORITY_ORDER } from "@/modules/tasks/tasks.constant";
 import {
   toCategory,
@@ -605,6 +610,7 @@ export const createTaskService = async (
     return created;
   });
   if (!task) throw new HttpError(500, "Impossible de créer la tâche");
+  notifySafely(() => notifyTaskAssigned(task, userId));
   return toTask(task);
 };
 
@@ -645,6 +651,12 @@ export const updateTaskService = async (
     return updated;
   });
   if (!task) throw new HttpError(404, TASK_NOT_FOUND);
+  if (task.assigneeId && task.assigneeId !== current.assigneeId) {
+    notifySafely(() => notifyTaskAssigned(task, userId));
+  }
+  if (task.completed && !current.completed) {
+    notifySafely(() => notifyTaskCompleted(task, userId));
+  }
   return toTask(task);
 };
 
