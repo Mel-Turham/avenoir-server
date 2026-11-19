@@ -1,0 +1,797 @@
+import { z } from "zod";
+import {
+  API_DESCRIPTION,
+  OPERATION_DESCRIPTIONS,
+  SCHEMA_DESCRIPTIONS,
+  TAG_DESCRIPTIONS,
+} from "@/docs/descriptions";
+import {
+  errorSchema,
+  invitationSchema,
+  memberSchema,
+  membershipSchema,
+  receivedInvitationSchema,
+  settingsSchema,
+  signUpUserSchema,
+  userSchema,
+  workspaceSchema,
+} from "@/docs/schemas";
+import {
+  requestResetPasswordSchema,
+  resendVerificationSchema,
+  resetPasswordSchema,
+  signInSchema,
+  signUpSchema,
+  verifyEmailSchema,
+  verifyResetCodeSchema,
+} from "@/modules/auth/auth.schema";
+import {
+  changePasswordSchema,
+  deleteAccountSchema,
+  updateProfileSchema,
+  updateSettingsSchema,
+} from "@/modules/users/users.schema";
+import {
+  createWorkspaceSchema,
+  invitationListQuerySchema,
+  invitationParamsSchema,
+  invitationTokenParamsSchema,
+  inviteSchema,
+  memberParamsSchema,
+  receivedInvitationParamsSchema,
+  updateMemberSchema,
+  updateWorkspaceSchema,
+  workspaceParamsSchema,
+} from "@/modules/workspaces/workspaces.schema";
+import { REFRESH_COOKIE } from "@/utils/cookies";
+
+type JsonSchema = Record<string, unknown>;
+type Shape = z.ZodObject<z.ZodRawShape>;
+
+const toJson = (schema: z.ZodType, io: "input" | "output") => {
+  const { $schema: _ignored, ...json } = z.toJSONSchema(schema, {
+    io,
+    unrepresentable: "any",
+  }) as JsonSchema;
+  return json;
+};
+
+const COMPONENTS = {
+  User: userSchema,
+  SignUpUser: signUpUserSchema,
+  Settings: settingsSchema,
+  Workspace: workspaceSchema,
+  Member: memberSchema,
+  Membership: membershipSchema,
+  Invitation: invitationSchema,
+  ReceivedInvitation: receivedInvitationSchema,
+  Error: errorSchema,
+} as const;
+
+type ComponentName = keyof typeof COMPONENTS;
+
+const ref = (name: ComponentName) => ({ $ref: `#/components/schemas/${name}` });
+const arrayOf = (name: ComponentName) => ({ type: "array", items: ref(name) });
+
+const success = (properties: Record<string, JsonSchema>) => ({
+  type: "object",
+  properties: { status: { const: "success" }, ...properties },
+  required: ["status", ...Object.keys(properties)],
+});
+
+const message = { type: "string" };
+
+const ERRORS: Record<number, string> = {
+  400: "Requête refusée par une règle métier",
+  401: "Token absent, invalide ou expiré",
+  403: "Droits insuffisants",
+  404: "Ressource introuvable (ou espace dont vous n'êtes pas membre)",
+  409: "Conflit avec l'état actuel de la ressource",
+  410: "Invitation déjà acceptée, refusée, annulée ou expirée",
+  413: "Fichier trop volumineux (5 Mo maximum)",
+  422: "Données invalides, détail par champ dans `errors`",
+  429: "Trop de requêtes",
+  502: "Échec de l'envoi vers Cloudinary",
+};
+
+type Operation = {
+  method: "get" | "post" | "put" | "patch" | "delete";
+  path: string;
+  tag: string;
+  summary: string;
+  description?: string;
+  auth?: boolean;
+  params?: Shape;
+  query?: Shape;
+  body?: z.ZodType;
+  file?: string;
+  ok: { status?: number; description: string; schema?: JsonSchema };
+  errors?: number[];
+};
+
+const parameters = (schema: Shape | undefined, location: "path" | "query") => {
+  if (!schema) return [];
+  const json = toJson(schema, "input") as {
+    properties?: Record<string, JsonSchema>;
+    required?: string[];
+  };
+  return Object.entries(json.properties ?? {}).map(([name, property]) => ({
+    name,
+    in: location,
+    required: location === "path" || (json.required ?? []).includes(name),
+    schema: property,
+  }));
+};
+
+const requestBody = (op: Operation) => {
+  if (op.file) {
+    return {
+      required: true,
+      content: {
+        "multipart/form-data": {
+          schema: {
+            type: "object",
+            properties: {
+              [op.file]: {
+                type: "string",
+                format: "binary",
+                description: "JPEG, PNG ou WebP, 5 Mo maximum",
+              },
+            },
+            required: [op.file],
+          },
+        },
+      },
+    };
+  }
+  if (!op.body) return undefined;
+  return {
+    required: true,
+    content: { "application/json": { schema: toJson(op.body, "input") } },
+  };
+};
+
+const responses = (op: Operation) => {
+  const codes = new Set(op.errors ?? []);
+  if (op.auth) codes.add(401);
+  if (op.body || op.params || op.query || op.file) codes.add(422);
+  codes.add(429);
+
+  const status = op.ok.status ?? 200;
+  return {
+    [status]: {
+      description: op.ok.description,
+      ...(op.ok.schema && {
+        content: { "application/json": { schema: op.ok.schema } },
+      }),
+    },
+    ...Object.fromEntries(
+      [...codes]
+        .sort((a, b) => a - b)
+        .map((code) => [
+          code,
+          {
+            description: ERRORS[code],
+            content: { "application/json": { schema: ref("Error") } },
+          },
+        ]),
+    ),
+  };
+};
+
+const toOpenApiPath = (path: string) => path.replace(/:(\w+)/g, "{$1}");
+
+const operations: Operation[] = [
+  {
+    method: "get",
+    path: "/health",
+    tag: "Health",
+    summary: "État du service",
+    ok: {
+      description: "Service disponible",
+      schema: {
+        type: "object",
+        properties: {
+          status: { const: "ok" },
+          message,
+          uptime: { type: "number" },
+        },
+      },
+    },
+  },
+  {
+    method: "get",
+    path: "/health/db",
+    tag: "Health",
+    summary: "État de la base de données",
+    ok: {
+      description: "Base de données joignable (503 sinon)",
+      schema: {
+        type: "object",
+        properties: { status: { const: "ok" }, database: { const: "up" } },
+      },
+    },
+  },
+
+  {
+    method: "post",
+    path: "/auth/signup",
+    tag: "Auth",
+    summary: "Créer un compte",
+    description:
+      "Crée le compte et son espace personnel, puis envoie l'email de vérification. Le mot de passe exige 8 caractères, une minuscule, une majuscule, un chiffre et un symbole.",
+    body: signUpSchema,
+    ok: {
+      status: 201,
+      description: "Compte créé, email non vérifié",
+      schema: success({ user: ref("SignUpUser") }),
+    },
+    errors: [409],
+  },
+  {
+    method: "post",
+    path: "/auth/verify-email",
+    tag: "Auth",
+    summary: "Vérifier l'email",
+    description:
+      "Valide le token reçu par email et ouvre une session (pose le cookie de refresh).",
+    body: verifyEmailSchema,
+    ok: {
+      description: "Email vérifié, session ouverte",
+      schema: success({ user: ref("User"), accessToken: { type: "string" } }),
+    },
+    errors: [400],
+  },
+  {
+    method: "post",
+    path: "/auth/resend-verification-email",
+    tag: "Auth",
+    summary: "Renvoyer l'email de vérification",
+    body: resendVerificationSchema,
+    ok: {
+      description: "Email renvoyé si le compte existe et n'est pas vérifié",
+      schema: success({ message }),
+    },
+  },
+  {
+    method: "post",
+    path: "/auth/signin",
+    tag: "Auth",
+    summary: "Se connecter",
+    description:
+      "Renvoie un access token (15 min) et pose le cookie de refresh httpOnly.",
+    body: signInSchema,
+    ok: {
+      description: "Connecté",
+      schema: success({ user: ref("User"), accessToken: { type: "string" } }),
+    },
+    errors: [401, 403],
+  },
+  {
+    method: "post",
+    path: "/auth/refresh-token",
+    tag: "Auth",
+    summary: "Renouveler l'access token",
+    description: `Utilise le cookie \`${REFRESH_COOKIE}\` et le remplace (rotation).`,
+    ok: {
+      description: "Nouvelle session",
+      schema: success({ user: ref("User"), accessToken: { type: "string" } }),
+    },
+    errors: [401],
+  },
+  {
+    method: "post",
+    path: "/auth/signout",
+    tag: "Auth",
+    summary: "Se déconnecter",
+    description: "Révoque la session du cookie de refresh et l'efface.",
+    ok: { status: 204, description: "Déconnecté" },
+  },
+  {
+    method: "post",
+    path: "/auth/request-reset-password",
+    tag: "Auth",
+    summary: "Demander un code de réinitialisation",
+    description: "Envoie un code à 6 chiffres par email (valable 10 minutes).",
+    body: requestResetPasswordSchema,
+    ok: {
+      description: "Demande prise en compte (même si l'email n'existe pas)",
+      schema: success({ message }),
+    },
+  },
+  {
+    method: "post",
+    path: "/auth/verify-reset-code",
+    tag: "Auth",
+    summary: "Vérifier le code de réinitialisation",
+    body: verifyResetCodeSchema,
+    ok: {
+      description: "Code valide : jeton à utiliser pour /auth/reset-password",
+      schema: success({ resetToken: { type: "string" } }),
+    },
+    errors: [400],
+  },
+  {
+    method: "post",
+    path: "/auth/reset-password",
+    tag: "Auth",
+    summary: "Définir un nouveau mot de passe",
+    description: "Déconnecte toutes les sessions existantes.",
+    body: resetPasswordSchema,
+    ok: { description: "Mot de passe modifié", schema: success({ message }) },
+    errors: [400],
+  },
+  {
+    method: "get",
+    path: "/auth/google",
+    tag: "Auth",
+    summary: "Connexion Google",
+    description:
+      "Redirige vers Google (OAuth 2.0 + PKCE). À ouvrir dans le navigateur, pas en fetch.",
+    ok: { status: 302, description: "Redirection vers Google" },
+  },
+  {
+    method: "get",
+    path: "/auth/google/callback",
+    tag: "Auth",
+    summary: "Retour de Google",
+    description:
+      "Ouvre la session puis redirige vers `/auth/callback` du front, ou vers `/signin?error=…` en cas d'échec.",
+    ok: { status: 302, description: "Redirection vers le front" },
+  },
+
+  {
+    method: "get",
+    path: "/users/me",
+    tag: "Users",
+    summary: "Mon profil et mes préférences",
+    auth: true,
+    ok: {
+      description: "Profil et préférences",
+      schema: success({ user: ref("User"), settings: ref("Settings") }),
+    },
+  },
+  {
+    method: "patch",
+    path: "/users/me",
+    tag: "Users",
+    summary: "Modifier mon profil",
+    description:
+      'Au moins un champ. `phone` et `location` s\'effacent avec `""` ou `null`. `email` et `userAvatar` ne sont pas modifiables ici.',
+    auth: true,
+    body: updateProfileSchema,
+    ok: {
+      description: "Profil mis à jour",
+      schema: success({ user: ref("User") }),
+    },
+    errors: [409],
+  },
+  {
+    method: "delete",
+    path: "/users/me",
+    tag: "Users",
+    summary: "Supprimer mon compte",
+    description:
+      "Définitif : sessions, préférences, photo et espaces dont je suis owner sont supprimés.",
+    auth: true,
+    body: deleteAccountSchema,
+    ok: { status: 204, description: "Compte supprimé" },
+    errors: [400],
+  },
+  {
+    method: "put",
+    path: "/users/me/avatar",
+    tag: "Users",
+    summary: "Changer ma photo de profil",
+    description:
+      "Recadrée en 512×512 et convertie en WebP. 20 changements par heure.",
+    auth: true,
+    file: "avatar",
+    ok: {
+      description: "Photo enregistrée",
+      schema: success({ user: ref("User") }),
+    },
+    errors: [413, 502],
+  },
+  {
+    method: "delete",
+    path: "/users/me/avatar",
+    tag: "Users",
+    summary: "Retirer ma photo de profil",
+    auth: true,
+    ok: {
+      description: "Photo retirée",
+      schema: success({ user: ref("User") }),
+    },
+  },
+  {
+    method: "get",
+    path: "/users/me/settings",
+    tag: "Users",
+    summary: "Mes préférences",
+    auth: true,
+    ok: {
+      description: "Préférences",
+      schema: success({ settings: ref("Settings") }),
+    },
+  },
+  {
+    method: "patch",
+    path: "/users/me/settings",
+    tag: "Users",
+    summary: "Modifier mes préférences",
+    auth: true,
+    body: updateSettingsSchema,
+    ok: {
+      description: "Préférences mises à jour",
+      schema: success({ settings: ref("Settings") }),
+    },
+  },
+  {
+    method: "patch",
+    path: "/users/me/password",
+    tag: "Users",
+    summary: "Changer mon mot de passe",
+    description:
+      "`currentPassword` est requis si le compte a déjà un mot de passe. Déconnecte les autres appareils, renvoie un nouvel access token et pose un nouveau cookie de refresh.",
+    auth: true,
+    body: changePasswordSchema,
+    ok: {
+      description: "Mot de passe modifié",
+      schema: success({ accessToken: { type: "string" } }),
+    },
+    errors: [400],
+  },
+
+  {
+    method: "get",
+    path: "/users/me/invitations",
+    tag: "Invitations reçues",
+    summary: "Mes invitations en attente",
+    auth: true,
+    ok: {
+      description: "Invitations adressées à mon email, en attente et valides",
+      schema: success({ invitations: arrayOf("ReceivedInvitation") }),
+    },
+  },
+  {
+    method: "post",
+    path: "/users/me/invitations/:invitationId/accept",
+    tag: "Invitations reçues",
+    summary: "Accepter une invitation reçue",
+    description: "Mon email doit être vérifié.",
+    auth: true,
+    params: receivedInvitationParamsSchema,
+    ok: {
+      description: "Je rejoins l'espace",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [403, 404, 409, 410],
+  },
+  {
+    method: "post",
+    path: "/users/me/invitations/:invitationId/decline",
+    tag: "Invitations reçues",
+    summary: "Refuser une invitation reçue",
+    auth: true,
+    params: receivedInvitationParamsSchema,
+    ok: {
+      description: "Invitation refusée",
+      schema: success({ invitation: ref("ReceivedInvitation") }),
+    },
+    errors: [404, 409, 410],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces",
+    tag: "Workspaces",
+    summary: "Mes espaces",
+    description: "L'espace personnel en premier. Il est créé s'il manque.",
+    auth: true,
+    ok: {
+      description: "Espaces dont je suis membre",
+      schema: success({ workspaces: arrayOf("Workspace") }),
+    },
+  },
+  {
+    method: "post",
+    path: "/workspaces",
+    tag: "Workspaces",
+    summary: "Créer un espace d'équipe",
+    description: "Je deviens owner. Le nom doit être unique parmi mes espaces.",
+    auth: true,
+    body: createWorkspaceSchema,
+    ok: {
+      status: 201,
+      description: "Espace créé",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [409],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId",
+    tag: "Workspaces",
+    summary: "Détail d'un espace",
+    auth: true,
+    params: workspaceParamsSchema,
+    ok: {
+      description: "Espace",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "patch",
+    path: "/workspaces/:workspaceId",
+    tag: "Workspaces",
+    summary: "Modifier un espace",
+    description: "Owner ou admin.",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: updateWorkspaceSchema,
+    ok: {
+      description: "Espace mis à jour",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [403, 404, 409],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId",
+    tag: "Workspaces",
+    summary: "Supprimer un espace",
+    description:
+      "Owner uniquement. Impossible sur l'espace personnel. Membres, invitations et image sont supprimés.",
+    auth: true,
+    params: workspaceParamsSchema,
+    ok: { status: 204, description: "Espace supprimé" },
+    errors: [400, 403, 404],
+  },
+  {
+    method: "put",
+    path: "/workspaces/:workspaceId/image",
+    tag: "Workspaces",
+    summary: "Changer l'image de l'espace",
+    description:
+      "Owner ou admin. Recadrée en 512×512 et convertie en WebP. Sans image, le front affiche la couleur.",
+    auth: true,
+    params: workspaceParamsSchema,
+    file: "image",
+    ok: {
+      description: "Image enregistrée",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [403, 404, 413, 502],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/image",
+    tag: "Workspaces",
+    summary: "Retirer l'image de l'espace",
+    description: "Owner ou admin. L'espace reprend sa couleur.",
+    auth: true,
+    params: workspaceParamsSchema,
+    ok: {
+      description: "Image retirée",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [403, 404],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/members",
+    tag: "Membres",
+    summary: "Membres d'un espace",
+    description: "`members[i]` et `memberships[i]` décrivent la même personne.",
+    auth: true,
+    params: workspaceParamsSchema,
+    ok: {
+      description: "Membres et rôles",
+      schema: success({
+        members: arrayOf("Member"),
+        memberships: arrayOf("Membership"),
+      }),
+    },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/members/:memberId",
+    tag: "Membres",
+    summary: "Détail d'un membre",
+    auth: true,
+    params: memberParamsSchema,
+    ok: {
+      description: "Membre",
+      schema: success({ member: ref("Member"), membership: ref("Membership") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "patch",
+    path: "/workspaces/:workspaceId/members/:memberId",
+    tag: "Membres",
+    summary: "Modifier un membre",
+    description:
+      "`role` : owner ou admin, jamais sur l'owner. `jobTitle` et `department` : le membre lui-même, l'owner ou un admin.",
+    auth: true,
+    params: memberParamsSchema,
+    body: updateMemberSchema,
+    ok: {
+      description: "Membre mis à jour",
+      schema: success({ member: ref("Member"), membership: ref("Membership") }),
+    },
+    errors: [400, 403, 404],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/members/:memberId",
+    tag: "Membres",
+    summary: "Retirer un membre ou quitter l'espace",
+    description:
+      "Owner ou admin pour retirer quelqu'un ; tout membre peut se retirer lui-même. L'owner ne peut ni quitter ni être retiré.",
+    auth: true,
+    params: memberParamsSchema,
+    ok: { status: 204, description: "Membre retiré" },
+    errors: [400, 403, 404],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/invitations",
+    tag: "Invitations",
+    summary: "Invitations d'un espace",
+    description:
+      "Owner ou admin. Sans `status` : les invitations en cours (en attente ou expirées). `all` renvoie tout l'historique.",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: invitationListQuerySchema,
+    ok: {
+      description: "Invitations",
+      schema: success({ invitations: arrayOf("Invitation") }),
+    },
+    errors: [403, 404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/invitations",
+    tag: "Invitations",
+    summary: "Inviter des membres",
+    description:
+      "Owner ou admin, pas dans l'espace personnel. 20 adresses maximum, valables 7 jours. Les adresses refusées sont signalées dans `errors` : « Déjà membre », « Déjà invité·e », « Vous ne pouvez pas vous inviter vous-même ».",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: inviteSchema,
+    ok: {
+      status: 201,
+      description: "Invitations créées et emails envoyés",
+      schema: success({ invitations: arrayOf("Invitation") }),
+    },
+    errors: [400, 403, 404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/invitations/:invitationId/resend",
+    tag: "Invitations",
+    summary: "Renvoyer une invitation",
+    description:
+      "Owner ou admin. Nouveau lien, expiration repoussée de 7 jours. Possible tant que l'invitation n'a pas reçu de réponse.",
+    auth: true,
+    params: invitationParamsSchema,
+    ok: {
+      description: "Invitation renvoyée",
+      schema: success({ invitation: ref("Invitation") }),
+    },
+    errors: [403, 404, 409, 410],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/invitations/:invitationId",
+    tag: "Invitations",
+    summary: "Révoquer une invitation",
+    description:
+      "Owner ou admin. Le lien cesse de fonctionner ; l'invitation reste dans l'historique avec le statut `revoked`.",
+    auth: true,
+    params: invitationParamsSchema,
+    ok: {
+      description: "Invitation révoquée",
+      schema: success({ invitation: ref("Invitation") }),
+    },
+    errors: [403, 404, 409, 410],
+  },
+
+  {
+    method: "get",
+    path: "/invitations/:token",
+    tag: "Lien d'invitation",
+    summary: "Aperçu d'une invitation",
+    description:
+      "Public : le token vient du lien reçu par email. Renvoie le statut pour afficher le bon message (en attente, acceptée, refusée, annulée, expirée).",
+    params: invitationTokenParamsSchema,
+    ok: {
+      description: "Invitation",
+      schema: success({ invitation: ref("ReceivedInvitation") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/invitations/:token/accept",
+    tag: "Lien d'invitation",
+    summary: "Accepter via le lien",
+    description: "Connecté avec l'adresse invitée, vérifiée.",
+    auth: true,
+    params: invitationTokenParamsSchema,
+    ok: {
+      description: "Je rejoins l'espace",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [403, 404, 409, 410],
+  },
+  {
+    method: "post",
+    path: "/invitations/:token/decline",
+    tag: "Lien d'invitation",
+    summary: "Refuser via le lien",
+    description: "Public : possible sans compte.",
+    params: invitationTokenParamsSchema,
+    ok: {
+      description: "Invitation refusée",
+      schema: success({ invitation: ref("ReceivedInvitation") }),
+    },
+    errors: [404, 409, 410],
+  },
+];
+
+const buildPaths = () => {
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const op of operations) {
+    const path = toOpenApiPath(op.path);
+    const params = [
+      ...parameters(op.params, "path"),
+      ...parameters(op.query, "query"),
+    ];
+    const description =
+      op.description ?? OPERATION_DESCRIPTIONS[`${op.method.toUpperCase()} ${path}`];
+    paths[path] ??= {};
+    paths[path][op.method] = {
+      tags: [op.tag],
+      summary: op.summary,
+      ...(description && { description }),
+      ...(op.auth && { security: [{ bearerAuth: [] }] }),
+      ...(params.length > 0 && { parameters: params }),
+      ...(requestBody(op) && { requestBody: requestBody(op) }),
+      responses: responses(op),
+    };
+  }
+  return paths;
+};
+
+export const buildOpenApiDocument = () => ({
+  openapi: "3.1.0",
+  info: {
+    title: "Avenoir API",
+    version: "1.0.0",
+    description: API_DESCRIPTION,
+  },
+  servers: [{ url: "/api/v1" }],
+  tags: Object.entries(TAG_DESCRIPTIONS).map(([name, description]) => ({
+    name,
+    description,
+  })),
+  paths: buildPaths(),
+  components: {
+    securitySchemes: {
+      bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+    },
+    schemas: Object.fromEntries(
+      Object.entries(COMPONENTS).map(([name, schema]) => [
+        name,
+        { description: SCHEMA_DESCRIPTIONS[name], ...toJson(schema, "output") },
+      ]),
+    ),
+  },
+});

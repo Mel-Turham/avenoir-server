@@ -1,0 +1,147 @@
+import { z } from "zod";
+import {
+  accentColorEnum,
+  calendarViewEnum,
+  departmentEnum,
+  invitationStatusEnum,
+  timeFormatEnum,
+  userColorEnum,
+  userStatusEnum,
+  workspaceKindEnum,
+  workspaceRoleEnum,
+} from "@/models";
+
+const color = z.enum(userColorEnum.enumValues);
+const dateTime = z.iso.datetime();
+const workHours = z
+  .tuple([z.int().min(0).max(24), z.int().min(0).max(24)])
+  .describe("[heure de début, heure de fin]");
+const invitedRole = z.enum(["member", "admin"]);
+
+export const userSchema = z.object({
+  id: z.uuid(),
+  email: z.email(),
+  emailVerified: z.boolean(),
+  name: z.string().nullable(),
+  username: z.string().nullable(),
+  userAvatar: z.url().nullable(),
+  initials: z.string(),
+  phone: z.string().nullable(),
+  location: z.string().nullable(),
+  color,
+  status: z.enum(userStatusEnum.enumValues),
+  workHours,
+  timezone: z.string(),
+  hasPassword: z.boolean(),
+  hasGoogle: z.boolean(),
+  createdAt: dateTime,
+  updatedAt: dateTime,
+});
+
+export const signUpUserSchema = userSchema.pick({
+  id: true,
+  email: true,
+  emailVerified: true,
+  name: true,
+  username: true,
+  userAvatar: true,
+  color: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const settingsSchema = z.object({
+  accentColor: z.enum(accentColorEnum.enumValues),
+  weekStartsOn: z.union([z.literal(0), z.literal(1)]),
+  weekendDays: z.array(z.int().min(0).max(6)),
+  defaultView: z.enum(calendarViewEnum.enumValues),
+  dayStartHour: z.int().min(0).max(23),
+  defaultEventMinutes: z.int().min(5).max(1440),
+  timeFormat: z.enum(timeFormatEnum.enumValues),
+  showWeekends: z.boolean(),
+  notifyEmail: z.boolean(),
+  notifyPush: z.boolean(),
+  reminderMinutes: z.int().min(0).max(10080),
+});
+
+export const workspaceSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  color,
+  image: z
+    .url()
+    .nullable()
+    .describe("Image de l'espace. `null` : le front affiche la couleur."),
+  kind: z.enum(workspaceKindEnum.enumValues),
+  myRole: z.enum(workspaceRoleEnum.enumValues),
+  memberCount: z.int(),
+  createdAt: dateTime,
+  updatedAt: dateTime,
+});
+
+export const memberSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  email: z.email(),
+  phone: z.string().nullable(),
+  role: z.string().nullable().describe("Poste dans cet espace"),
+  department: z.enum(departmentEnum.enumValues).nullable(),
+  location: z.string().nullable(),
+  initials: z.string(),
+  color,
+  status: z.enum(userStatusEnum.enumValues),
+  workHours,
+  userAvatar: z.url().nullable(),
+});
+
+export const membershipSchema = z.object({
+  memberId: z.uuid(),
+  role: z.enum(workspaceRoleEnum.enumValues),
+  joinedAt: dateTime,
+});
+
+const invitationStatus = z
+  .enum(invitationStatusEnum.enumValues)
+  .describe("Une invitation `pending` dont la date est passée est renvoyée en `expired`.");
+
+export const invitationSchema = z.object({
+  id: z.uuid(),
+  email: z.email(),
+  role: invitedRole,
+  message: z.string().optional(),
+  status: invitationStatus,
+  invitedById: z.uuid().nullable(),
+  invitedAt: dateTime,
+  expiresAt: dateTime,
+  respondedAt: dateTime
+    .nullable()
+    .describe("Date d'acceptation, de refus, de révocation ou d'expiration"),
+});
+
+export const receivedInvitationSchema = z.object({
+  id: z.uuid(),
+  email: z.email(),
+  role: invitedRole,
+  message: z.string().optional(),
+  status: invitationStatus,
+  invitedAt: dateTime,
+  expiresAt: dateTime,
+  respondedAt: dateTime.nullable(),
+  workspace: workspaceSchema.pick({ id: true, name: true, color: true, image: true }),
+  invitedBy: z.string().nullable().describe("Nom de la personne qui invite"),
+});
+
+export const errorSchema = z.object({
+  status: z.literal("error"),
+  message: z.string(),
+  errors: z
+    .array(
+      z.object({
+        source: z.enum(["body", "params", "query"]),
+        field: z.string(),
+        message: z.string(),
+      }),
+    )
+    .optional()
+    .describe("Détail par champ (erreurs 422)"),
+});

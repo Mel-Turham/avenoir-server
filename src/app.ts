@@ -4,7 +4,8 @@ import cors from "cors";
 import express, { json, urlencoded } from "express";
 import helmet from "helmet";
 import { corsOptions } from "@/config/cors";
-import { env } from "@/config/env";
+import { docsEnabled, env } from "@/config/env";
+import { docsRouter } from "@/docs/docs.routes";
 import { errorHandler, notFound } from "@/middlewares/error-handler";
 
 import { requestLogger } from "@/middlewares/request-logger";
@@ -17,6 +18,7 @@ app.disable("x-powered-by");
 
 app.use(requestLogger);
 app.use(cors(corsOptions));
+if (docsEnabled) app.use("/api/docs", docsRouter);
 app.use(helmet());
 app.use(compression());
 app.use(json({ limit: "10kb" }));
