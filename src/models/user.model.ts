@@ -11,7 +11,6 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
-// Valeurs alignées sur `ColorKey` et `MemberStatus` du frontend
 export const userColorEnum = pgEnum("user_color", [
   "blue",
   "purple",

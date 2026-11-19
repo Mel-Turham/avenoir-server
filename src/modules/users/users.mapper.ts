@@ -10,8 +10,6 @@ const getInitials = (name: string | null, email: string) => {
   return letters.toUpperCase();
 };
 
-// Forme publique d'un utilisateur, alignée sur `Member` du frontend.
-// `role` et `department` dépendent du workspace : ils viendront du membership.
 export const toPublicUser = (user: User) => ({
   id: user.id,
   email: user.email,

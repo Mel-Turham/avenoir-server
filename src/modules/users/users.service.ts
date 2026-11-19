@@ -7,6 +7,7 @@ import { sessions, userSettings, users } from "@/models";
 import { createSession, type SessionMeta } from "@/modules/auth/auth.service";
 import { sendPasswordChangeEmail } from "@/modules/auth/emails";
 import { toPublicSettings, toPublicUser } from "@/modules/users/users.mapper";
+import { deleteOwnedWorkspaceImages } from "@/modules/workspaces/workspaces.service";
 import type {
   ChangePasswordInput,
   DeleteAccountInput,
@@ -22,14 +23,12 @@ const isUniqueViolation = (err: unknown) => {
   return e?.code === "23505" || e?.cause?.code === "23505";
 };
 
-// Un token encore valide peut survivre à la suppression du compte
 const findUserOrThrow = async (userId: string) => {
   const user = await db.query.users.findFirst({ where: eq(users.id, userId) });
   if (!user) throw new HttpError(401, "Session invalide ou expirée");
   return user;
 };
 
-// Les préférences sont créées à la première lecture (comptes existants inclus)
 const getOrCreateSettings = async (userId: string) => {
   const existing = await db.query.userSettings.findFirst({
     where: eq(userSettings.userId, userId),
@@ -111,7 +110,6 @@ export const changePasswordService = async (
 ) => {
   const user = await findUserOrThrow(userId);
 
-  // Un compte Google sans mot de passe peut en définir un sans l'ancien
   if (user.passwordHash) {
     const valid =
       currentPassword !== undefined &&
@@ -129,7 +127,6 @@ export const changePasswordService = async (
       .returning({ updatedAt: users.updatedAt });
     if (!updated) throw new HttpError(401, "Session invalide ou expirée");
 
-    // Déconnecte tous les appareils, puis rouvre une session pour celui-ci
     await tx
       .update(sessions)
       .set({ revokedAt: new Date() })
@@ -163,7 +160,8 @@ export const deleteAccountService = async (
     if (!valid) throw new HttpError(400, WRONG_PASSWORD);
   }
 
-  // Sessions, tokens et préférences sont supprimés en cascade
+  await deleteOwnedWorkspaceImages(userId);
+
   await db.delete(users).where(eq(users.id, userId));
 
   await deleteAvatar(userId).catch((err) => {
@@ -179,7 +177,6 @@ export const updateAvatarService = async (userId: string, buffer: Buffer) => {
     throw new HttpError(502, "Impossible d'enregistrer la photo, réessayez.");
   });
 
-  // L'URL versionnée (v123…) invalide le cache du navigateur à chaque upload
   const [user] = await db
     .update(users)
     .set({ userAvatar: uploaded.secure_url })

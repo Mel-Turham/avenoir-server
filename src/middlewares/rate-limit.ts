@@ -80,7 +80,6 @@ export const tokenLimiter = createLimiter({
   message: "Trop de tentatives, réessayez plus tard.",
 });
 
-// Actions sensibles d'un utilisateur connecté (mot de passe, suppression)
 export const sensitiveActionLimiter = createLimiter({
   windowMs: 15 * MIN,
   limit: 10,
@@ -93,4 +92,18 @@ export const avatarUploadLimiter = createLimiter({
   limit: 20,
   keyGenerator: (req) => req.userId ?? ipKey(req),
   message: "Trop de changements de photo, réessayez plus tard.",
+});
+
+export const invitationLimiter = createLimiter({
+  windowMs: HOUR,
+  limit: 30,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop d'invitations envoyées, réessayez plus tard.",
+});
+
+export const workspaceImageLimiter = createLimiter({
+  windowMs: HOUR,
+  limit: 20,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de changements d'image, réessayez plus tard.",
 });
