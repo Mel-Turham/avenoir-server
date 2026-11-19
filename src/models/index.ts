@@ -6,3 +6,4 @@ export * from "@/models/user-settings.model";
 export * from "@/models/workspace.model";
 export * from "@/models/task.model";
 export * from "@/models/event.model";
+export * from "@/models/chat.model";

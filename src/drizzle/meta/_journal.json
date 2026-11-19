@@ -64,6 +64,13 @@
       "when": 1795094913367,
       "tag": "0008_glamorous_romulus",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795123281416,
+      "tag": "0009_aberrant_black_bolt",
+      "breakpoints": true
     }
   ]
 }
