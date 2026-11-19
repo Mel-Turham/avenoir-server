@@ -4,6 +4,7 @@ import {
   tokenLimiter,
   workspaceImageLimiter,
 } from "@/middlewares/rate-limit";
+import { paginationQuerySchema } from "@/lib/pagination";
 import { requireAuth } from "@/middlewares/require-auth";
 import { uploadImage } from "@/middlewares/upload-image";
 import { validate } from "@/middlewares/validate";
@@ -50,7 +51,11 @@ const ws = validate({ params: workspaceParamsSchema });
 const member = validate({ params: memberParamsSchema });
 const invitation = validate({ params: invitationParamsSchema });
 
-workspaceRouter.get("/", listWorkspacesController);
+workspaceRouter.get(
+  "/",
+  validate({ query: paginationQuerySchema }),
+  listWorkspacesController,
+);
 workspaceRouter.post(
   "/",
   validate({ body: createWorkspaceSchema }),
@@ -73,7 +78,11 @@ workspaceRouter.put(
 );
 workspaceRouter.delete("/:workspaceId/image", ws, removeWorkspaceImageController);
 
-workspaceRouter.get("/:workspaceId/members", ws, listMembersController);
+workspaceRouter.get(
+  "/:workspaceId/members",
+  validate({ params: workspaceParamsSchema, query: paginationQuerySchema }),
+  listMembersController,
+);
 workspaceRouter.get(
   "/:workspaceId/members/:memberId",
   member,
@@ -135,7 +144,11 @@ export const receivedInvitationRouter = Router();
 receivedInvitationRouter.use(requireAuth);
 const received = validate({ params: receivedInvitationParamsSchema });
 
-receivedInvitationRouter.get("/", listReceivedInvitationsController);
+receivedInvitationRouter.get(
+  "/",
+  validate({ query: paginationQuerySchema }),
+  listReceivedInvitationsController,
+);
 receivedInvitationRouter.post(
   "/:invitationId/accept",
   received,

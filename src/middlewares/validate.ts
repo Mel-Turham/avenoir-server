@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
 import type { ZodType } from "zod";
 import { type ErrorDetail, HttpError } from "@/lib/http-error";
 
@@ -43,3 +43,5 @@ export const validate =
     }
     next();
   };
+
+export const validatedQuery = <T>(req: Request): T => req.query as unknown as T;

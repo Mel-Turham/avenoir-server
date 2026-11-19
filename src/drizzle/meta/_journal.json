@@ -50,6 +50,13 @@
       "when": 1795086149853,
       "tag": "0006_nice_mongoose",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795089123784,
+      "tag": "0007_swift_rocket_racer",
+      "breakpoints": true
     }
   ]
 }

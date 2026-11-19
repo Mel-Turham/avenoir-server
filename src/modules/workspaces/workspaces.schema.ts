@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationQuerySchema } from "@/lib/pagination";
 import { departmentEnum, userColorEnum } from "@/models";
 import { MAX_INVITES_PER_BATCH } from "@/modules/workspaces/workspaces.constant";
 
@@ -83,11 +84,12 @@ export const inviteSchema = z.strictObject({
 });
 export type InviteInput = z.infer<typeof inviteSchema>;
 
-export const invitationListQuerySchema = z.strictObject({
+export const invitationListQuerySchema = paginationQuerySchema.extend({
   status: z
     .enum(["pending", "expired", "accepted", "declined", "revoked", "all"])
     .optional(),
 });
+export type InvitationListQuery = z.infer<typeof invitationListQuerySchema>;
 export type InvitationStatusFilter = NonNullable<
   z.infer<typeof invitationListQuerySchema>["status"]
 >;

@@ -2,10 +2,12 @@ import type { Request, Response } from "express";
 import type { z } from "zod";
 import { sendSuccessResponse } from "@/lib/api-response";
 import { HttpError } from "@/lib/http-error";
+import type { PaginationQuery } from "@/lib/pagination";
+import { validatedQuery } from "@/middlewares/validate";
 import type {
   CreateWorkspaceInput,
+  InvitationListQuery,
   InviteInput,
-  invitationListQuerySchema,
   invitationParamsSchema,
   invitationTokenParamsSchema,
   memberParamsSchema,
@@ -43,16 +45,21 @@ type MemberParams = z.infer<typeof memberParamsSchema>;
 type InvitationParams = z.infer<typeof invitationParamsSchema>;
 type TokenParams = z.infer<typeof invitationTokenParamsSchema>;
 type ReceivedParams = z.infer<typeof receivedInvitationParamsSchema>;
-type InvitationListQuery = z.infer<typeof invitationListQuerySchema>;
 
 const currentUserId = (req: Pick<Request, "userId">) => {
   if (!req.userId) throw new HttpError(401, "Authentification requise");
   return req.userId;
 };
 
-export const listWorkspacesController = async (req: Request, res: Response) => {
-  const workspaces = await listWorkspacesService(currentUserId(req));
-  return sendSuccessResponse(res, { workspaces });
+export const listWorkspacesController = async (
+  req: Request,
+  res: Response,
+) => {
+  const result = await listWorkspacesService(
+    currentUserId(req),
+    validatedQuery<PaginationQuery>(req),
+  );
+  return sendSuccessResponse(res, result);
 };
 
 export const createWorkspaceController = async (
@@ -98,11 +105,12 @@ export const listMembersController = async (
   req: Request<WorkspaceParams>,
   res: Response,
 ) => {
-  const { members, memberships } = await listMembersService(
+  const result = await listMembersService(
     currentUserId(req),
     req.params.workspaceId,
+    validatedQuery<PaginationQuery>(req),
   );
-  return sendSuccessResponse(res, { members, memberships });
+  return sendSuccessResponse(res, result);
 };
 
 export const getMemberController = async (
@@ -143,15 +151,15 @@ export const removeMemberController = async (
 };
 
 export const listInvitationsController = async (
-  req: Request<WorkspaceParams, unknown, unknown, InvitationListQuery>,
+  req: Request<WorkspaceParams>,
   res: Response,
 ) => {
-  const invitations = await listInvitationsService(
+  const result = await listInvitationsService(
     currentUserId(req),
     req.params.workspaceId,
-    req.query.status,
+    validatedQuery<InvitationListQuery>(req),
   );
-  return sendSuccessResponse(res, { invitations });
+  return sendSuccessResponse(res, result);
 };
 
 export const sendInvitationsController = async (
@@ -221,8 +229,11 @@ export const listReceivedInvitationsController = async (
   req: Request,
   res: Response,
 ) => {
-  const invitations = await listReceivedInvitationsService(currentUserId(req));
-  return sendSuccessResponse(res, { invitations });
+  const result = await listReceivedInvitationsService(
+    currentUserId(req),
+    validatedQuery<PaginationQuery>(req),
+  );
+  return sendSuccessResponse(res, result);
 };
 
 export const acceptReceivedInvitationController = async (
