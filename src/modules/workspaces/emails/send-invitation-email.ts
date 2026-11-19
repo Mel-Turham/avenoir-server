@@ -9,15 +9,23 @@ const ROLE_LABELS: Record<WorkspaceRole, string> = {
   member: "Membre",
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export const invitationUrl = (token: string) =>
+  `${appUrl}/invitations/accept?token=${encodeURIComponent(token)}`;
+
+export const expiresIn = (expiresAt: Date, now = new Date()) => {
+  const days = Math.max(1, Math.ceil((expiresAt.getTime() - now.getTime()) / DAY_MS));
+  return `${days} jour${days > 1 ? "s" : ""}`;
+};
+
 type InvitationEmail = {
   email: string;
   token: string;
   workspaceName: string;
   inviterName: string | null;
   role: WorkspaceRole;
-  message: string | null;
   expiresAt: Date;
-  timeZone?: string;
 };
 
 export const sendInvitationEmail = async ({
@@ -26,29 +34,22 @@ export const sendInvitationEmail = async ({
   workspaceName,
   inviterName,
   role,
-  message,
   expiresAt,
-  timeZone = "Europe/Paris",
 }: InvitationEmail) => {
-  const inviteUrl = `${appUrl}/invite?token=${encodeURIComponent(token)}`;
-  const inviter = inviterName ? escapeHTML(inviterName) : "Un membre";
+  const inviter = inviterName ?? "Un membre";
 
   const { error } = await resend.emails.send({
     from: env.EMAIL_FROM,
     to: email,
-    subject: `${inviterName ?? "On"} vous invite à rejoindre ${workspaceName} sur Avenoir`,
+    subject: `${inviter} vous invite à rejoindre ${workspaceName} sur Avenoir`,
     template: {
       id: env.RESEND_TEMPLATE_WORKSPACE_INVITATION,
       variables: {
-        INVITER_NAME: inviter,
+        INVITER_NAME: escapeHTML(inviter),
         WORKSPACE_NAME: escapeHTML(workspaceName),
-        ROLE_LABEL: ROLE_LABELS[role],
-        MESSAGE: message ? escapeHTML(message) : "",
-        INVITE_URL: inviteUrl,
-        EXPIRES_AT: new Intl.DateTimeFormat("fr-FR", {
-          dateStyle: "long",
-          timeZone,
-        }).format(expiresAt),
+        ROLE: ROLE_LABELS[role],
+        INVITE_URL: invitationUrl(token),
+        EXPIRES_IN: expiresIn(expiresAt),
       },
     },
   });

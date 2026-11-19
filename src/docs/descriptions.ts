@@ -184,7 +184,7 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "La **charge** compare les minutes d'événements de la semaine à une capacité de 35 h. Les événements annulés ne comptent pas.",
   ),
   "Lien d'invitation": md(
-    "Les routes appelées depuis le lien reçu par email (page `/invite?token=…` du front).",
+    "Les routes appelées depuis le lien reçu par email (page `/invitations/accept?token=…` du front).",
     "",
     "L'aperçu et le refus sont publics : seul le détenteur du lien connaît le token, et la personne invitée n'a pas forcément de compte. Pour accepter, il faut être connecté avec l'adresse invitée, vérifiée.",
     "",
