@@ -183,6 +183,13 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "",
     "La **charge** compare les minutes d'événements de la semaine à une capacité de 35 h. Les événements annulés ne comptent pas.",
   ),
+  Dashboard: md(
+    "Les données agrégées de la page d'accueil et de la page Catégories.",
+    "",
+    "Ces routes reprennent les calculs du front : agenda du jour, statistiques de la semaine, avancement et tâches prioritaires, disponibilité de l'équipe, et temps passé par catégorie. La semaine et le jour suivent le fuseau horaire et le réglage `weekStartsOn` de l'utilisateur connecté.",
+    "",
+    "Une tâche est comptée comme ouverte tant qu'elle n'est pas terminée (`completed`), quel que soit son board. Les événements annulés ne comptent pas.",
+  ),
   "Lien d'invitation": md(
     "Les routes appelées depuis le lien reçu par email (page `/invitations/accept?token=…` du front).",
     "",
@@ -239,6 +246,8 @@ export const SCHEMA_DESCRIPTIONS: Record<string, string> = {
   Task: "Tâche d'un espace. `description`, `dueDate`, `dueTime` et `assigneeId` sont absents quand ils ne sont pas renseignés.",
   Event: "Événement du calendrier. `description` et `location` sont absents quand ils ne sont pas renseignés.",
   MemberStats: "Disponibilité et charge d'un membre sur la semaine en cours.",
+  Dashboard: "Données de la page d'accueil pour l'utilisateur connecté.",
+  CategoryStats: "Temps et activité d'une catégorie sur la semaine en cours.",
   Pagination: "Position dans une liste paginée.",
   Error: "Réponse d'erreur commune à toutes les routes.",
 };

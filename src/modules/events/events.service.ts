@@ -27,7 +27,7 @@ const EVENT_NOT_FOUND = "Événement introuvable";
 const fieldError = (field: string, message: string) =>
   new HttpError(422, message, [{ source: "body", field, message }]);
 
-const canEdit = (
+export const canEdit = (
   event: Pick<CalendarEvent, "createdById">,
   userId: string,
   membership: WorkspaceMember,
@@ -36,7 +36,7 @@ const canEdit = (
   membership.role === "owner" ||
   membership.role === "admin";
 
-const loadAttendees = async (eventIds: string[]) => {
+export const loadAttendees = async (eventIds: string[]) => {
   const map = new Map<string, string[]>();
   if (eventIds.length === 0) return map;
   const rows = await db
@@ -135,7 +135,7 @@ const replaceAttendees = async (tx: Tx, eventId: string, attendeeIds: string[]) 
 
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-const effectiveEnd = sql`CASE WHEN ${events.allDay} THEN ${events.endAt} + interval '1 day' ELSE ${events.endAt} END`;
+export const effectiveEnd = sql`CASE WHEN ${events.allDay} THEN ${events.endAt} + interval '1 day' ELSE ${events.endAt} END`;
 
 export const listEventsService = async (
   userId: string,
