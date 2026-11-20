@@ -3,6 +3,7 @@ import {
   emailSendIpLimiter,
   emailSendLimiter,
   signInLimiter,
+  sessionLimiter,
   signUpLimiter,
   tokenLimiter,
   verifyCodeLimiter,
@@ -80,8 +81,8 @@ router.post(
   resetPasswordController,
 );
 
-router.post("/refresh-token", refreshTokenController);
-router.post("/signout", signOutController);
+router.post("/refresh-token", sessionLimiter, refreshTokenController);
+router.post("/signout", sessionLimiter, signOutController);
 router.get("/google", tokenLimiter, googleRedirectController);
 router.get("/google/callback", tokenLimiter, googleCallbackController);
 

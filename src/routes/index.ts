@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { apiLimiter } from "@/middlewares/rate-limit";
+import { identifyUser } from "@/middlewares/require-auth";
 import authRoutes from "@/modules/auth/auth.routes";
 import { chatRouter } from "@/modules/chat/chat.routes";
 import { notificationsRouter, pushRouter } from "@/modules/notifications/notifications.routes";
@@ -17,10 +18,11 @@ import {
 
 const router = Router();
 router.use("/health", healthRoutes);
+router.use("/auth", authRoutes);
 
+router.use(identifyUser);
 router.use(apiLimiter);
 
-router.use("/auth", authRoutes);
 router.use("/users/me/invitations", receivedInvitationRouter);
 router.use("/users", userRoutes);
 router.use("/workspaces", workspaceRouter);

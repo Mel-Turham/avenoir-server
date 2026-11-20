@@ -83,6 +83,7 @@ export const toConversation = (
   unreadCount: view.unreadCount,
   lastMessage: view.lastMessage,
   typingIds: [] as string[],
+  recordingIds: [] as string[],
 });
 
 export type ConversationPayload = ReturnType<typeof toConversation>;

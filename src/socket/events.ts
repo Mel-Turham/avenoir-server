@@ -18,6 +18,8 @@ export type ClientToServerEvents = {
   "conversation:read": ClientEvent;
   "typing:start": ClientEvent;
   "typing:stop": ClientEvent;
+  "recording:start": ClientEvent;
+  "recording:stop": ClientEvent;
   "session:refresh": ClientEvent;
 };
 
@@ -39,6 +41,7 @@ export type ServerToClientEvents = {
   "message:new": (payload: { message: MessagePayload; clientId?: string }) => void;
   "message:deleted": (payload: ConversationRef & { messageId: string }) => void;
   typing: (payload: ConversationRef & { userId: string; typing: boolean }) => void;
+  recording: (payload: ConversationRef & { userId: string; recording: boolean }) => void;
   "notification:new": (payload: NotificationView) => void;
   "notification:updated": (payload: NotificationView) => void;
   "notification:deleted": (payload: { id: string }) => void;

@@ -25,14 +25,25 @@ type Bucket = { limit: number; windowMs: number };
 
 const BUCKETS = {
   message: { limit: 20, windowMs: 10_000 },
-  typing: { limit: 30, windowMs: 10_000 },
+  activity: { limit: 30, windowMs: 10_000 },
   default: { limit: 40, windowMs: 10_000 },
 } satisfies Record<string, Bucket>;
 
 type BucketName = keyof typeof BUCKETS;
 
 const MAX_STRIKES = 20;
-const TYPING_TTL_MS = 8_000;
+
+type Activity = "typing" | "recording";
+
+const ACTIVITY_TTL_MS: Record<Activity, number> = {
+  typing: 8_000,
+  recording: 10_000,
+};
+
+const OTHER_ACTIVITY: Record<Activity, Activity> = {
+  typing: "recording",
+  recording: "typing",
+};
 
 const createLimiter = () => {
   const windows = new Map<BucketName, { start: number; count: number }>();
@@ -84,7 +95,7 @@ const parse = <S extends ZodType>(schema: S, payload: unknown): z.infer<S> => {
 export const registerChatHandlers = async (socket: AppSocket) => {
   const { userId } = socket.data;
   const limiter = createLimiter();
-  const typing = new Map<string, ReturnType<typeof setTimeout>>();
+  const activities = new Map<string, ReturnType<typeof setTimeout>>();
 
   const ready = userConversationIds(userId).then((ids) => {
     socket.join(ids.map(conversationRoom));
@@ -126,21 +137,45 @@ export const registerChatHandlers = async (socket: AppSocket) => {
     }
   };
 
-  const stopTyping = (conversationId: string, broadcast = true) => {
-    const timer = typing.get(conversationId);
+  const activityKey = (activity: Activity, conversationId: string) => `${activity}:${conversationId}`;
+
+  const broadcastActivity = (activity: Activity, conversationId: string, active: boolean) => {
+    const room = socket.to(conversationRoom(conversationId));
+    if (activity === "typing") room.emit("typing", { conversationId, userId, typing: active });
+    else room.emit("recording", { conversationId, userId, recording: active });
+  };
+
+  const stopActivity = (activity: Activity, conversationId: string) => {
+    const key = activityKey(activity, conversationId);
+    const timer = activities.get(key);
     if (!timer) return;
     clearTimeout(timer);
-    typing.delete(conversationId);
-    if (broadcast) {
-      socket
-        .to(conversationRoom(conversationId))
-        .emit("typing", { conversationId, userId, typing: false });
-    }
+    activities.delete(key);
+    broadcastActivity(activity, conversationId, false);
+  };
+
+  const startActivity = (activity: Activity, conversationId: string) => {
+    inRoom(conversationId);
+    stopActivity(OTHER_ACTIVITY[activity], conversationId);
+    const key = activityKey(activity, conversationId);
+    const already = activities.has(key);
+    clearTimeout(activities.get(key));
+    activities.set(
+      key,
+      setTimeout(() => stopActivity(activity, conversationId), ACTIVITY_TTL_MS[activity]),
+    );
+    if (!already) broadcastActivity(activity, conversationId, true);
+    return { ttlMs: ACTIVITY_TTL_MS[activity] };
+  };
+
+  const stopAllActivities = (conversationId: string) => {
+    stopActivity("typing", conversationId);
+    stopActivity("recording", conversationId);
   };
 
   handle("message:send", "message", socketSendMessageSchema, async ({ conversationId, ...input }) => {
     inRoom(conversationId);
-    stopTyping(conversationId);
+    stopAllActivities(conversationId);
     return sendMessageService(userId, conversationId, input);
   });
 
@@ -154,24 +189,21 @@ export const registerChatHandlers = async (socket: AppSocket) => {
     return markReadService(userId, conversationId);
   });
 
-  handle("typing:start", "typing", socketConversationSchema, async ({ conversationId }) => {
-    inRoom(conversationId);
-    const already = typing.has(conversationId);
-    clearTimeout(typing.get(conversationId));
-    typing.set(
-      conversationId,
-      setTimeout(() => stopTyping(conversationId), TYPING_TTL_MS),
-    );
-    if (!already) {
-      socket
-        .to(conversationRoom(conversationId))
-        .emit("typing", { conversationId, userId, typing: true });
-    }
+  handle("typing:start", "activity", socketConversationSchema, async ({ conversationId }) =>
+    startActivity("typing", conversationId),
+  );
+
+  handle("typing:stop", "activity", socketConversationSchema, async ({ conversationId }) => {
+    stopActivity("typing", conversationId);
     return null;
   });
 
-  handle("typing:stop", "typing", socketConversationSchema, async ({ conversationId }) => {
-    stopTyping(conversationId);
+  handle("recording:start", "activity", socketConversationSchema, async ({ conversationId }) =>
+    startActivity("recording", conversationId),
+  );
+
+  handle("recording:stop", "activity", socketConversationSchema, async ({ conversationId }) => {
+    stopActivity("recording", conversationId);
     return null;
   });
 
@@ -186,7 +218,10 @@ export const registerChatHandlers = async (socket: AppSocket) => {
   });
 
   socket.on("disconnecting", () => {
-    for (const conversationId of [...typing.keys()]) stopTyping(conversationId);
+    for (const key of [...activities.keys()]) {
+      const [activity, conversationId] = key.split(":") as [Activity, string];
+      stopActivity(activity, conversationId);
+    }
   });
 
   const conversationIds = await ready;
