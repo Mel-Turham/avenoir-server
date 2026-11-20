@@ -75,6 +75,7 @@ export const toConversation = (
   ...optional("name", conversation.name),
   ...optional("description", conversation.description),
   ...optional("color", conversation.color),
+  ...optional("image", conversation.image),
   memberIds: view.memberIds,
   pinned: view.pinned,
   createdById: conversation.createdById,

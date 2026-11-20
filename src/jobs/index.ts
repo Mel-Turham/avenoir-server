@@ -1,5 +1,7 @@
 import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
+import { runCalendarSyncs } from "@/modules/integrations/google/google.sync";
+import { purgeExpiredOauthStates } from "@/modules/integrations/integrations.service";
 import {
   purgeOldNotifications,
   runDailyDigests,
@@ -14,7 +16,13 @@ type Job = { name: string; run: () => Promise<unknown>; every: number };
 const JOBS: Job[] = [
   { name: "task-reminders", run: runTaskReminders, every: 1 },
   { name: "daily-digest", run: runDailyDigests, every: 5 },
-  { name: "notification-purge", run: purgeOldNotifications, every: PURGE_EVERY_TICKS },
+  {
+    name: "notification-purge",
+    run: purgeOldNotifications,
+    every: PURGE_EVERY_TICKS,
+  },
+  { name: "google-calendar-sync", run: runCalendarSyncs, every: 1 },
+  { name: "oauth-state-purge", run: purgeExpiredOauthStates, every: 60 },
 ];
 
 let timer: ReturnType<typeof setInterval> | null = null;

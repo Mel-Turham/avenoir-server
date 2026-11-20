@@ -41,6 +41,7 @@ export const conversations = pgTable(
     name: varchar({ length: 80 }),
     description: varchar({ length: 500 }),
     color: userColorEnum(),
+    image: text(),
     directKey: varchar("direct_key", { length: 80 }),
     createdById: uuid("created_by_id").references(() => users.id, {
       onDelete: "set null",

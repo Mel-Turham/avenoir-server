@@ -1,8 +1,8 @@
-import { env } from "@/config/env";
+import { appUrl, env } from "@/config/env";
 import { resend } from "@/lib/resend";
 import { escapeHTML } from "./render";
 
-const VERIFICATION_URL = `${env.CORS_ORIGINS}/verify-email`;
+const VERIFICATION_URL = `${appUrl}/verify-email`;
 
 export const sendVerificationEmail = async (
   email: string,

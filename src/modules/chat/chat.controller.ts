@@ -5,7 +5,9 @@ import { HttpError } from "@/lib/http-error";
 import type { ChatUpload } from "@/middlewares/upload-chat-files";
 import { validatedQuery } from "@/middlewares/validate";
 import {
+  type AddMembersInput,
   type AttachmentListQuery,
+  type ConversationMemberParams,
   type ConversationListQuery,
   type ConversationParams,
   type CreateConversationInput,
@@ -17,6 +19,7 @@ import {
   uploadMetaSchema,
 } from "@/modules/chat/chat.schema";
 import {
+  addGroupMembersService,
   createConversationService,
   deleteMessageService,
   getConversationService,
@@ -24,8 +27,11 @@ import {
   listConversationsService,
   listMessagesService,
   markReadService,
+  removeConversationImageService,
+  removeGroupMemberService,
   sendMessageService,
   setPinnedService,
+  updateConversationImageService,
   updateConversationService,
   uploadAttachmentsService,
 } from "@/modules/chat/chat.service";
@@ -85,6 +91,58 @@ export const updateConversationController = async (
     req.body,
   );
   return sendSuccessResponse(res, { conversation });
+};
+
+export const updateConversationImageController = async (
+  req: Request<ConversationParams>,
+  res: Response,
+) => {
+  if (!req.file) throw new HttpError(422, "Image requise");
+  const conversation = await updateConversationImageService(
+    currentUserId(req),
+    req.params.workspaceId,
+    req.params.conversationId,
+    req.file.buffer,
+  );
+  return sendSuccessResponse(res, { conversation });
+};
+
+export const removeConversationImageController = async (
+  req: Request<ConversationParams>,
+  res: Response,
+) => {
+  const conversation = await removeConversationImageService(
+    currentUserId(req),
+    req.params.workspaceId,
+    req.params.conversationId,
+  );
+  return sendSuccessResponse(res, { conversation });
+};
+
+export const addGroupMembersController = async (
+  req: Request<ConversationParams, unknown, AddMembersInput>,
+  res: Response,
+) => {
+  const conversation = await addGroupMembersService(
+    currentUserId(req),
+    req.params.workspaceId,
+    req.params.conversationId,
+    req.body,
+  );
+  return sendSuccessResponse(res, { conversation });
+};
+
+export const removeGroupMemberController = async (
+  req: Request<ConversationMemberParams>,
+  res: Response,
+) => {
+  await removeGroupMemberService(
+    currentUserId(req),
+    req.params.workspaceId,
+    req.params.conversationId,
+    req.params.memberId,
+  );
+  return res.status(204).end();
 };
 
 export const setPinnedController = async (

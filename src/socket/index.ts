@@ -5,10 +5,17 @@ import { logger } from "@/lib/logger";
 import { setRealtimeServer, userRoom } from "@/lib/realtime";
 import { registerChatHandlers } from "@/modules/chat/chat.socket";
 import type { AppServer } from "@/socket/events";
+import {
+  connectionCount,
+  presenceOf,
+  trackConnect,
+  trackDisconnect,
+  userWorkspaceIds,
+  workspaceRoom,
+} from "@/socket/presence";
 import { authenticate, scheduleExpiry } from "@/socket/session";
 
 const MAX_SOCKETS_PER_USER = 10;
-const connections = new Map<string, number>();
 
 const authError = (message: string, code: string) =>
   Object.assign(new Error(message), { data: { code } });
@@ -36,7 +43,7 @@ export const createSocketServer = (httpServer: HttpServer) => {
   io.use(async (socket, next) => {
     const session = await authenticate(socket.handshake.auth?.token);
     if (!session) return next(authError("Session invalide ou expirée", "UNAUTHORIZED"));
-    if ((connections.get(session.userId) ?? 0) >= MAX_SOCKETS_PER_USER) {
+    if (connectionCount(session.userId) >= MAX_SOCKETS_PER_USER) {
       return next(authError("Trop de connexions simultanées", "TOO_MANY_CONNECTIONS"));
     }
     socket.data.userId = session.userId;
@@ -46,15 +53,30 @@ export const createSocketServer = (httpServer: HttpServer) => {
 
   io.on("connection", (socket) => {
     const { userId } = socket.data;
-    connections.set(userId, (connections.get(userId) ?? 0) + 1);
+    const cameOnline = trackConnect(userId);
     socket.join(userRoom(userId));
     scheduleExpiry(socket);
 
+    const workspaceRooms = userWorkspaceIds(userId)
+      .then((ids) => {
+        const rooms = ids.map(workspaceRoom);
+        if (rooms.length === 0) return rooms;
+        socket.join(rooms);
+        if (cameOnline) socket.to(rooms).emit("presence", presenceOf(userId));
+        return rooms;
+      })
+      .catch((err) => {
+        logger.error({ err }, "Présence : espaces introuvables");
+        return [] as string[];
+      });
+
     socket.on("disconnect", () => {
       clearTimeout(socket.data.expiryTimer);
-      const remaining = (connections.get(userId) ?? 1) - 1;
-      if (remaining > 0) connections.set(userId, remaining);
-      else connections.delete(userId);
+      const lastSeenAt = trackDisconnect(userId);
+      if (!lastSeenAt) return;
+      workspaceRooms.then((rooms) => {
+        if (rooms.length) io.to(rooms).emit("presence", { userId, online: false, lastSeenAt });
+      });
     });
 
     registerChatHandlers(socket).catch((err) => {

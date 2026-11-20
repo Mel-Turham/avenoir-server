@@ -22,6 +22,7 @@ export const notificationKindEnum = pgEnum("notification_kind", [
   "message",
   "task_assigned",
   "task_completed",
+  "group_added",
 ]);
 
 type UserColor = (typeof userColorEnum.enumValues)[number];
@@ -57,7 +58,8 @@ export type NotificationPayload =
       priority: TaskPriority;
       dueAt?: string;
     }
-  | { kind: "task_completed"; taskId: string; taskTitle: string };
+  | { kind: "task_completed"; taskId: string; taskTitle: string }
+  | { kind: "group_added"; conversationId: string; conversationName: string };
 
 export type NotificationKind = NotificationPayload["kind"];
 

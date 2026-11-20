@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "@/config/db";
-import { type ChatResourceType, deleteChatFile, uploadChatFile } from "@/lib/cloudinary";
+import {
+  type ChatResourceType,
+  deleteChatFile,
+  deleteImage,
+  uploadChatFile,
+  uploadImage,
+} from "@/lib/cloudinary";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { conversationRoom, emitToRoom, emitToUser, joinRoom, leaveRooms } from "@/lib/realtime";
@@ -23,18 +29,21 @@ import {
   toConversation,
   toMessage,
 } from "@/modules/chat/chat.mapper";
-import type {
-  AttachmentListQuery,
-  ConversationListQuery,
-  CreateConversationInput,
-  LinkAttachmentInput,
-  MessageListQuery,
-  SendMessageInput,
-  UpdateConversationInput,
-  UploadMetaInput,
+import {
+  type AddMembersInput,
+  type AttachmentListQuery,
+  type ConversationListQuery,
+  type CreateConversationInput,
+  type LinkAttachmentInput,
+  MAX_GROUP_MEMBERS,
+  type MessageListQuery,
+  type SendMessageInput,
+  type UpdateConversationInput,
+  type UploadMetaInput,
 } from "@/modules/chat/chat.schema";
 import {
   markConversationNotificationsRead,
+  notifyGroupAdded,
   notifyNewMessage,
   notifySafely,
 } from "@/modules/notifications/notifications.service";
@@ -358,32 +367,47 @@ export const createConversationService = async (
   });
 
   await announceConversation(conversation, memberIds);
+  notifySafely(() =>
+    notifyGroupAdded({
+      workspaceId,
+      conversationId: conversation.id,
+      conversationName: conversation.name ?? "Groupe",
+      actorId: userId,
+      userIds: others,
+    }),
+  );
   return { created: true, conversation: await presentConversation(userId, conversation, false) };
 };
 
-export const updateConversationService = async (
+const canManageGroup = (
+  access: Awaited<ReturnType<typeof conversationAccess>>,
   userId: string,
-  workspaceId: string,
-  conversationId: string,
-  input: UpdateConversationInput,
-) => {
+) =>
+  access.conversation.createdById === userId || access.role === "owner" || access.role === "admin";
+
+const groupManagerAccess = async (userId: string, workspaceId: string, conversationId: string) => {
   const access = await conversationAccess(userId, conversationId, workspaceId);
   if (access.conversation.kind !== "group") {
     throw new HttpError(400, "Seuls les groupes peuvent être modifiés.");
   }
-  const allowed =
-    access.conversation.createdById === userId ||
-    access.role === "owner" ||
-    access.role === "admin";
-  if (!allowed) {
+  if (!canManageGroup(access, userId)) {
     throw new HttpError(
       403,
       "Seuls la personne qui a créé le groupe, l'owner et les admins peuvent le modifier.",
     );
   }
+  return access;
+};
+
+const saveGroup = async (
+  userId: string,
+  conversationId: string,
+  pinned: boolean,
+  values: Partial<Pick<Conversation, "name" | "description" | "color" | "image">>,
+) => {
   const [updated] = await db
     .update(conversations)
-    .set(input)
+    .set(values)
     .where(eq(conversations.id, conversationId))
     .returning();
   if (!updated) throw new HttpError(404, CONVERSATION_NOT_FOUND);
@@ -393,8 +417,119 @@ export const updateConversationService = async (
     name: updated.name,
     description: updated.description,
     color: updated.color,
+    image: updated.image,
   });
-  return presentConversation(userId, updated, access.pinned);
+  return presentConversation(userId, updated, pinned);
+};
+
+export const updateConversationService = async (
+  userId: string,
+  workspaceId: string,
+  conversationId: string,
+  input: UpdateConversationInput,
+) => {
+  const access = await groupManagerAccess(userId, workspaceId, conversationId);
+  return saveGroup(userId, conversationId, access.pinned, input);
+};
+
+export const updateConversationImageService = async (
+  userId: string,
+  workspaceId: string,
+  conversationId: string,
+  buffer: Buffer,
+) => {
+  const access = await groupManagerAccess(userId, workspaceId, conversationId);
+  const uploaded = await uploadImage("conversation", conversationId, buffer).catch((err) => {
+    logger.error({ err }, "Échec de l'envoi de l'image du groupe");
+    throw new HttpError(502, "Impossible d'enregistrer l'image, réessayez.");
+  });
+  return saveGroup(userId, conversationId, access.pinned, { image: uploaded.secure_url });
+};
+
+export const removeConversationImageService = async (
+  userId: string,
+  workspaceId: string,
+  conversationId: string,
+) => {
+  const access = await groupManagerAccess(userId, workspaceId, conversationId);
+  if (access.conversation.image) {
+    await deleteImage("conversation", conversationId).catch((err) =>
+      logger.warn({ err }, "Suppression de l'image du groupe échouée"),
+    );
+  }
+  return saveGroup(userId, conversationId, access.pinned, { image: null });
+};
+
+const groupMemberIds = async (conversationId: string) => {
+  const rows = await db
+    .select({ userId: conversationMembers.userId })
+    .from(conversationMembers)
+    .where(eq(conversationMembers.conversationId, conversationId));
+  return rows.map((r) => r.userId);
+};
+
+export const addGroupMembersService = async (
+  userId: string,
+  workspaceId: string,
+  conversationId: string,
+  input: AddMembersInput,
+) => {
+  const access = await groupManagerAccess(userId, workspaceId, conversationId);
+  const current = new Set(await groupMemberIds(conversationId));
+  const candidates = input.memberIds.filter((id) => !current.has(id));
+  if (current.size + candidates.length > MAX_GROUP_MEMBERS) {
+    throw fieldError("memberIds", `${MAX_GROUP_MEMBERS} membres maximum.`);
+  }
+  if (candidates.length > 0) {
+    await assertWorkspaceMembers(workspaceId, candidates);
+    const added = await ensureMembers(conversationId, candidates);
+    if (added.length > 0) {
+      emitToRoom(conversationRoom(conversationId), "conversation:members", {
+        conversationId,
+        memberIds: [...current, ...added],
+      });
+      await announceConversation(access.conversation, added);
+      notifySafely(() =>
+        notifyGroupAdded({
+          workspaceId,
+          conversationId,
+          conversationName: access.conversation.name ?? "Groupe",
+          actorId: userId,
+          userIds: added,
+        }),
+      );
+    }
+  }
+  return presentConversation(userId, access.conversation, access.pinned);
+};
+
+export const removeGroupMemberService = async (
+  userId: string,
+  workspaceId: string,
+  conversationId: string,
+  memberId: string,
+) => {
+  const access = await conversationAccess(userId, conversationId, workspaceId);
+  if (access.conversation.kind !== "group") {
+    throw new HttpError(400, "On ne peut pas quitter un message direct.");
+  }
+  if (memberId !== userId && !canManageGroup(access, userId)) {
+    throw new HttpError(
+      403,
+      "Seuls la personne qui a créé le groupe, l'owner et les admins peuvent retirer un membre.",
+    );
+  }
+  const [removed] = await db
+    .delete(conversationMembers)
+    .where(
+      and(
+        eq(conversationMembers.conversationId, conversationId),
+        eq(conversationMembers.userId, memberId),
+      ),
+    )
+    .returning({ userId: conversationMembers.userId });
+  if (!removed) throw new HttpError(404, "Ce membre ne fait pas partie du groupe.");
+  announceMemberRemoved(memberId, [conversationId]);
 };
 
 export const setPinnedService = async (

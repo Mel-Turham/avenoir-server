@@ -489,10 +489,28 @@ export const deleteCategoryService = async (
     .orderBy(asc(categories.position), asc(categories.createdAt))
     .limit(1);
   if (!fallback) {
-    throw new HttpError(
-      400,
-      "Impossible de supprimer la dernière catégorie. Créez d'abord une autre catégorie.",
+    const inUse = and(
+      eq(tasks.workspaceId, workspaceId),
+      eq(tasks.categoryId, categoryId),
     );
+    const eventsInUse = and(
+      eq(events.workspaceId, workspaceId),
+      eq(events.categoryId, categoryId),
+    );
+    const [taskCount, eventCount] = await Promise.all([
+      db.$count(tasks, inUse),
+      db.$count(events, eventsInUse),
+    ]);
+    if (taskCount + eventCount > 0) {
+      throw new HttpError(
+        400,
+        "Impossible de supprimer la dernière catégorie tant que des tâches ou des événements l'utilisent. Créez d'abord une autre catégorie.",
+      );
+    }
+    await db
+      .delete(categories)
+      .where(and(eq(categories.workspaceId, workspaceId), eq(categories.id, categoryId)));
+    return { fallbackCategoryId: null, movedTasks: 0, movedEvents: 0 };
   }
 
   const { movedTasks, movedEvents } = await db.transaction(async (tx) => {

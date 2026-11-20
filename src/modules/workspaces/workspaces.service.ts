@@ -56,7 +56,6 @@ import {
   toPublicWorkspace,
   toReceivedInvitation,
 } from "@/modules/workspaces/workspaces.mapper";
-import { seedWorkspaceDefaults } from "@/modules/tasks/defaults";
 import { createPersonalWorkspace } from "@/modules/workspaces/personal-workspace";
 import { INVITATION_TTL_MS } from "@/modules/workspaces/workspaces.constant";
 import type {
@@ -207,7 +206,6 @@ export const createWorkspaceService = async (
     await tx
       .insert(workspaceMembers)
       .values({ workspaceId: created.id, userId, role: "owner" });
-    await seedWorkspaceDefaults(tx, created.id);
     return created;
   });
 

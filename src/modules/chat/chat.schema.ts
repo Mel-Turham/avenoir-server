@@ -156,6 +156,18 @@ export const socketConversationSchema = z.strictObject({
   conversationId: z.uuid("Conversation introuvable."),
 });
 
+export const conversationMemberParamsSchema = conversationParamsSchema.extend({
+  memberId: z.uuid("Membre introuvable."),
+});
+export type ConversationMemberParams = z.infer<typeof conversationMemberParamsSchema>;
+
+export const addMembersSchema = z.strictObject({ memberIds });
+export type AddMembersInput = z.infer<typeof addMembersSchema>;
+
+export const socketWorkspaceSchema = z.strictObject({
+  workspaceId: z.uuid("Espace introuvable."),
+});
+
 export const socketSendMessageSchema = z
   .strictObject({ conversationId: z.uuid("Conversation introuvable."), ...messageFields })
   .transform((data) => ({ ...data, body: data.body.trim() }))
