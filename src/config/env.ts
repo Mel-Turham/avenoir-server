@@ -24,8 +24,9 @@ const envSchema = z.object({
         .filter(Boolean),
     ),
 
-  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900_000),
-  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(600),
+  RATE_LIMIT_ANON_MAX: z.coerce.number().int().positive().default(120),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 
   JWT_ACCESS_TOKEN_SECRET: z.string(),

@@ -4,7 +4,7 @@ import { env } from "@/config/env";
 
 type LimiterOptions = {
   windowMs: number;
-  limit: number;
+  limit: number | ((req: Request) => number);
   message: string;
   skipSuccessfulRequests?: boolean;
   keyGenerator?: (req: Request) => string;
@@ -34,8 +34,16 @@ const HOUR = 60 * MIN;
 
 export const apiLimiter = createLimiter({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
-  limit: env.RATE_LIMIT_MAX,
-  message: "Trop de requêtes, réessayez plus tard.",
+  limit: (req) => (req.userId ? env.RATE_LIMIT_MAX : env.RATE_LIMIT_ANON_MAX),
+  keyGenerator: (req) => (req.userId ? `user:${req.userId}` : `ip:${ipKey(req)}`),
+  message: "Trop de requêtes, réessayez dans un instant.",
+});
+
+export const sessionLimiter = createLimiter({
+  windowMs: 5 * MIN,
+  limit: 60,
+  keyGenerator: ipKey,
+  message: "Trop de renouvellements de session, réessayez dans un instant.",
 });
 
 export const signUpLimiter = createLimiter({
