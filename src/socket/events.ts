@@ -20,6 +20,7 @@ export type ClientToServerEvents = {
   "typing:stop": ClientEvent;
   "recording:start": ClientEvent;
   "recording:stop": ClientEvent;
+  "presence:workspace": ClientEvent;
   "session:refresh": ClientEvent;
 };
 
@@ -32,8 +33,9 @@ export type ServerToClientEvents = {
   "chat:ready": (payload: { conversationIds: string[] }) => void;
   "conversation:new": (payload: ConversationPayload) => void;
   "conversation:updated": (
-    payload: ConversationRef & Pick<Conversation, "name" | "description" | "color">,
+    payload: ConversationRef & Pick<Conversation, "name" | "description" | "color" | "image">,
   ) => void;
+  "conversation:members": (payload: ConversationRef & { memberIds: string[] }) => void;
   "conversation:pinned": (payload: ConversationRef & { pinned: boolean }) => void;
   "conversation:read": (payload: ConversationRef & { userId: string; readAt: Date }) => void;
   "conversation:removed": (payload: ConversationRef) => void;
@@ -42,6 +44,7 @@ export type ServerToClientEvents = {
   "message:deleted": (payload: ConversationRef & { messageId: string }) => void;
   typing: (payload: ConversationRef & { userId: string; typing: boolean }) => void;
   recording: (payload: ConversationRef & { userId: string; recording: boolean }) => void;
+  presence: (payload: { userId: string; online: boolean; lastSeenAt: Date | null }) => void;
   "notification:new": (payload: NotificationView) => void;
   "notification:updated": (payload: NotificationView) => void;
   "notification:deleted": (payload: { id: string }) => void;

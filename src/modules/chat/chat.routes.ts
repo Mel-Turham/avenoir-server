@@ -1,10 +1,16 @@
 import { type RequestHandler, Router } from "express";
 import { HttpError } from "@/lib/http-error";
-import { chatMessageLimiter, chatUploadLimiter } from "@/middlewares/rate-limit";
+import {
+  chatMessageLimiter,
+  chatUploadLimiter,
+  workspaceImageLimiter,
+} from "@/middlewares/rate-limit";
 import { requireAuth } from "@/middlewares/require-auth";
 import { uploadChatFiles } from "@/middlewares/upload-chat-files";
+import { uploadImage } from "@/middlewares/upload-image";
 import { validate } from "@/middlewares/validate";
 import {
+  addGroupMembersController,
   createConversationController,
   deleteMessageController,
   getConversationController,
@@ -12,13 +18,18 @@ import {
   listConversationsController,
   listMessagesController,
   markReadController,
+  removeConversationImageController,
+  removeGroupMemberController,
   sendMessageController,
   setPinnedController,
   updateConversationController,
+  updateConversationImageController,
   uploadAttachmentsController,
 } from "@/modules/chat/chat.controller";
 import {
+  addMembersSchema,
   attachmentListQuerySchema,
+  conversationMemberParamsSchema,
   conversationListQuerySchema,
   conversationParamsSchema,
   createConversationSchema,
@@ -55,6 +66,28 @@ chatRouter.get(
   "/conversations/:conversationId",
   validate({ params: conversationParamsSchema }),
   getConversationController,
+);
+chatRouter.put(
+  "/conversations/:conversationId/image",
+  validate({ params: conversationParamsSchema }),
+  workspaceImageLimiter,
+  uploadImage("image"),
+  updateConversationImageController,
+);
+chatRouter.delete(
+  "/conversations/:conversationId/image",
+  validate({ params: conversationParamsSchema }),
+  removeConversationImageController,
+);
+chatRouter.post(
+  "/conversations/:conversationId/members",
+  validate({ params: conversationParamsSchema, body: addMembersSchema }),
+  addGroupMembersController,
+);
+chatRouter.delete(
+  "/conversations/:conversationId/members/:memberId",
+  validate({ params: conversationMemberParamsSchema }),
+  removeGroupMemberController,
 );
 chatRouter.patch(
   "/conversations/:conversationId",

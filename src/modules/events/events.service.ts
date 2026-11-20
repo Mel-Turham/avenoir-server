@@ -18,6 +18,7 @@ import {
   endsAfterStart,
   type UpdateEventInput,
 } from "@/modules/events/events.schema";
+import { scheduleCalendarExport } from "@/modules/integrations/google/google.sync";
 import { getAccess } from "@/modules/workspaces/workspaces.service";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -28,13 +29,21 @@ const fieldError = (field: string, message: string) =>
   new HttpError(422, message, [{ source: "body", field, message }]);
 
 export const canEdit = (
-  event: Pick<CalendarEvent, "createdById">,
+  event: Pick<CalendarEvent, "createdById" | "source">,
   userId: string,
   membership: WorkspaceMember,
 ) =>
-  event.createdById === userId ||
-  membership.role === "owner" ||
-  membership.role === "admin";
+  event.source === "avenoir" &&
+  (event.createdById === userId ||
+    membership.role === "owner" ||
+    membership.role === "admin");
+
+const READ_ONLY_EXTERNAL =
+  "Cet événement vient de Google Calendar : modifiez-le directement dans Google Calendar.";
+
+const assertWritable = (event: Pick<CalendarEvent, "source">) => {
+  if (event.source !== "avenoir") throw new HttpError(403, READ_ONLY_EXTERNAL);
+};
 
 export const loadAttendees = async (eventIds: string[]) => {
   const map = new Map<string, string[]>();
@@ -235,6 +244,7 @@ export const createEventService = async (
     return created;
   });
 
+  scheduleCalendarExport(attendeeIds);
   return present(event, userId, membership);
 };
 
@@ -246,12 +256,14 @@ export const updateEventService = async (
 ) => {
   const { membership } = await getAccess(workspaceId, userId);
   const current = await getEventOrThrow(workspaceId, eventId);
+  assertWritable(current);
   if (!canEdit(current, userId, membership)) {
     throw new HttpError(
       403,
       "Seuls la personne qui a créé l'événement, l'owner et les admins peuvent le modifier.",
     );
   }
+  const previousAttendees = (await loadAttendees([eventId])).get(eventId) ?? [];
 
   const startAt = start ? new Date(start) : current.startAt;
   const endAt = end ? new Date(end) : current.endAt;
@@ -273,6 +285,7 @@ export const updateEventService = async (
     return updated;
   });
 
+  scheduleCalendarExport([...previousAttendees, ...(attendeeIds ?? [])]);
   return present(event, userId, membership);
 };
 
@@ -283,13 +296,16 @@ export const deleteEventService = async (
 ) => {
   const { membership } = await getAccess(workspaceId, userId);
   const current = await getEventOrThrow(workspaceId, eventId);
+  assertWritable(current);
   if (!canEdit(current, userId, membership)) {
     throw new HttpError(
       403,
       "Seuls la personne qui a créé l'événement, l'owner et les admins peuvent le supprimer.",
     );
   }
+  const attendees = (await loadAttendees([eventId])).get(eventId) ?? [];
   await db
     .delete(events)
     .where(and(eq(events.workspaceId, workspaceId), eq(events.id, eventId)));
+  scheduleCalendarExport(attendees);
 };

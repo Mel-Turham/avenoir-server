@@ -9,6 +9,7 @@ import {
   socketDeleteMessageSchema,
   socketRefreshSchema,
   socketSendMessageSchema,
+  socketWorkspaceSchema,
 } from "@/modules/chat/chat.schema";
 import {
   deleteMessageService,
@@ -17,6 +18,7 @@ import {
   userConversationIds,
 } from "@/modules/chat/chat.service";
 import type { Ack, AckResponse, AppSocket, ClientEventName } from "@/socket/events";
+import { workspacePresence } from "@/socket/presence";
 import { authenticate, scheduleExpiry } from "@/socket/session";
 
 const noop: Ack = () => {};
@@ -197,6 +199,10 @@ export const registerChatHandlers = async (socket: AppSocket) => {
     stopActivity("typing", conversationId);
     return null;
   });
+
+  handle("presence:workspace", "default", socketWorkspaceSchema, ({ workspaceId }) =>
+    workspacePresence(userId, workspaceId),
+  );
 
   handle("recording:start", "activity", socketConversationSchema, async ({ conversationId }) =>
     startActivity("recording", conversationId),

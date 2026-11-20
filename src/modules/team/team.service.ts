@@ -4,6 +4,7 @@ import { type PaginationQuery, pageMeta, pageOffset } from "@/lib/pagination";
 import { DAY, zonedDate, zonedWeek } from "@/lib/zoned-date";
 import {
   type CalendarEvent,
+  categories,
   eventAttendees,
   events,
   tasks,
@@ -15,7 +16,31 @@ import { toEvent } from "@/modules/events/events.mapper";
 import { getAccess } from "@/modules/workspaces/workspaces.service";
 
 export const WEEKLY_CAPACITY_MINUTES = 35 * 60;
-const LEAVE_CATEGORY_ID = "cat-leave";
+const LEGACY_LEAVE_CATEGORY_ID = "cat-leave";
+const LEAVE_CATEGORY_NAME = /^(conges?|vacances?|absences?)$/;
+
+const normalizeName = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .trim()
+    .toLowerCase();
+
+const leaveCategoryIds = async (workspaceId: string) => {
+  const rows = await db
+    .select({ id: categories.id, name: categories.name })
+    .from(categories)
+    .where(eq(categories.workspaceId, workspaceId));
+  return new Set(
+    rows
+      .filter(
+        (c) =>
+          c.id === LEGACY_LEAVE_CATEGORY_ID ||
+          LEAVE_CATEGORY_NAME.test(normalizeName(c.name)),
+      )
+      .map((c) => c.id),
+  );
+};
 
 const minutesOf = (event: Pick<CalendarEvent, "allDay" | "startAt" | "endAt">) =>
   event.allDay ? 0 : Math.round((event.endAt.getTime() - event.startAt.getTime()) / 60000);
@@ -57,6 +82,7 @@ export const computeMemberStats = async (
   const { workspaceId, userId, membership, timeZone, now, week } = ctx;
   const memberIds = members.map((m) => m.id);
   if (memberIds.length === 0) return [];
+  const leaveIds = await leaveCategoryIds(workspaceId);
 
   const select = { event: events, memberId: eventAttendees.userId };
   const fromAttendees = () =>
@@ -112,7 +138,7 @@ export const computeMemberStats = async (
     const onLeave = around.some(
       (e) =>
         e.allDay &&
-        e.categoryId === LEAVE_CATEGORY_ID &&
+        leaveIds.has(e.categoryId) &&
         zonedDate(e.startAt, timeZone) <= week.today &&
         zonedDate(e.endAt, timeZone) >= week.today,
     );

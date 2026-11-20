@@ -35,7 +35,8 @@ const HOUR = 60 * MIN;
 export const apiLimiter = createLimiter({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   limit: (req) => (req.userId ? env.RATE_LIMIT_MAX : env.RATE_LIMIT_ANON_MAX),
-  keyGenerator: (req) => (req.userId ? `user:${req.userId}` : `ip:${ipKey(req)}`),
+  keyGenerator: (req) =>
+    req.userId ? `user:${req.userId}` : `ip:${ipKey(req)}`,
   message: "Trop de requêtes, réessayez dans un instant.",
 });
 
@@ -135,4 +136,19 @@ export const pushSubscriptionLimiter = createLimiter({
   limit: 30,
   keyGenerator: (req) => req.userId ?? ipKey(req),
   message: "Trop d'abonnements, réessayez plus tard.",
+});
+
+export const integrationConnectLimiter = createLimiter({
+  windowMs: 15 * MIN,
+  limit: 10,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de tentatives de connexion, réessayez plus tard.",
+});
+
+export const integrationSyncLimiter = createLimiter({
+  windowMs: 10 * MIN,
+  limit: 6,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message:
+    "Synchronisation déjà demandée récemment, réessayez dans quelques minutes.",
 });

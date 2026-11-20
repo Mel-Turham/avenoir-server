@@ -394,6 +394,28 @@ export const removeInvitationNotifications = async (invitationId: string) => {
   for (const row of rows) emitToUser(row.userId, "notification:deleted", { id: row.id });
 };
 
+export const notifyGroupAdded = async (input: {
+  workspaceId: string;
+  conversationId: string;
+  conversationName: string;
+  actorId: string;
+  userIds: string[];
+}) => {
+  await notify(
+    input.userIds.map((userId) => ({
+      userId,
+      workspaceId: input.workspaceId,
+      actorId: input.actorId,
+      dedupeKey: `group_added:${input.conversationId}:${userId}`,
+      payload: {
+        kind: "group_added" as const,
+        conversationId: input.conversationId,
+        conversationName: input.conversationName,
+      },
+    })),
+  );
+};
+
 export const notifyMemberJoined = async (workspaceId: string, memberId: string, role: WorkspaceRole) => {
   const managers = await db
     .select({ userId: workspaceMembers.userId })

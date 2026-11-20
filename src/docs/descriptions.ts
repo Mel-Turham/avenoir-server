@@ -89,6 +89,13 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "",
     "La **photo de profil** est recadrée en 512×512 et convertie en WebP. Sans photo, le front affiche les initiales sur la couleur du profil.",
   ),
+  "Fuseaux horaires": md(
+    "La liste des fuseaux horaires IANA, pour le choix du fuseau dans le profil.",
+    "",
+    "Les données viennent de la base IANA embarquée dans le runtime : aucune API externe n'est appelée. Les décalages sont recalculés toutes les heures, ils suivent donc l'heure d'été.",
+    "",
+    "La recherche ignore les accents et la casse. Elle porte sur l'identifiant, la ville, le nom français, l'abréviation et le décalage : `paris`, `europe centrale`, `cet`, `utc+1` ou `+05:30` fonctionnent. Les résultats sont triés par décalage, puis par identifiant.",
+  ),
   "Invitations reçues": md(
     "Les invitations adressées à votre email, à gérer depuis l'application.",
     "",
@@ -148,9 +155,9 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   "Catégories": md(
     "Les catégories servent à classer les tâches et les événements du calendrier.",
     "",
-    "Chaque espace commence avec six catégories : Réunion, Travail concentré, Client, Personnel, Sport et Congé. Leurs `id` (`cat-meeting`, `cat-focus`…) sont ceux du front, qui y associe une icône.",
+    "Un nouvel espace ne contient aucune catégorie : l'utilisateur crée les siennes. L'`id` d'une catégorie est dérivé de son nom (`Formation` donne `cat-formation`) et reste unique dans l'espace. Une catégorie nommée « Congé », « Congés », « Vacances » ou « Absence » sert à détecter les absences dans la page Équipe.",
     "",
-    "Une tâche ou un événement a toujours une catégorie : supprimer une catégorie déplace ses tâches et ses événements dans une autre, et la dernière catégorie d'un espace ne peut pas être supprimée.",
+    "Une tâche ou un événement a toujours une catégorie : supprimer une catégorie déplace ses tâches et ses événements dans une autre, et la dernière catégorie d'un espace ne peut être supprimée que si aucune tâche ni aucun événement ne l'utilise.",
   ),
   "Tâches": md(
     "Les tâches d'un espace, rangées dans des boards.",
@@ -177,7 +184,7 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "",
     "Le **statut affiché** d'un membre est calculé :",
     "",
-    "1. `away` avec l'activité « En congé » s'il a aujourd'hui un événement « toute la journée » dans la catégorie `cat-leave` ;",
+    "1. `away` avec l'activité « En congé » s'il a aujourd'hui un événement « toute la journée » dans une catégorie nommée « Congé », « Congés », « Vacances » ou « Absence » (accents et majuscules ignorés) ;",
     "2. sinon `busy` avec le titre de l'événement s'il est en ce moment dans un événement à heure fixe ;",
     "3. sinon le statut choisi dans son profil (`PATCH /users/me`).",
     "",
@@ -248,6 +255,7 @@ export const SCHEMA_DESCRIPTIONS: Record<string, string> = {
   MemberStats: "Disponibilité et charge d'un membre sur la semaine en cours.",
   Dashboard: "Données de la page d'accueil pour l'utilisateur connecté.",
   CategoryStats: "Temps et activité d'une catégorie sur la semaine en cours.",
+  Timezone: "Fuseau horaire IANA avec son décalage actuel.",
   Pagination: "Position dans une liste paginée.",
   Error: "Réponse d'erreur commune à toutes les routes.",
 };

@@ -19,6 +19,7 @@ const LABELS: Record<NotificationKind, string> = {
   message: "Message",
   task_assigned: "Tâche assignée",
   task_completed: "Tâche terminée",
+  group_added: "Nouveau groupe",
 };
 
 const ROLE_LABELS = { owner: "propriétaire", admin: "admin", member: "membre" } as const;
@@ -71,6 +72,8 @@ export const notificationText = (
       return { title, body: `${who} vous a assigné ${payload.taskTitle}` };
     case "task_completed":
       return { title, body: `${who} a terminé ${payload.taskTitle}` };
+    case "group_added":
+      return { title, body: `${who} vous a ajouté au groupe ${payload.conversationName}` };
   }
 };
 
@@ -81,6 +84,7 @@ export const notificationUrl = (notification: Pick<Notification, "id" | "workspa
     case "invitation":
       return `/dashboard?${params}`;
     case "message":
+    case "group_added":
       params.set("conversation", payload.conversationId);
       return `/chat?${params}`;
     case "member_joined":

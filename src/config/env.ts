@@ -65,6 +65,10 @@ const envSchema = z.object({
   ),
   JOBS_ENABLED: z.stringbool().default(true),
   DIGEST_HOUR: z.coerce.number().int().min(0).max(23).default(7),
+  GOOGLE_CALENDAR_REDIRECT_URI: blankAsUndefined(z.url().optional()),
+  GOOGLE_CALENDAR_API_URL: z.url().default("https://www.googleapis.com/calendar/v3"),
+  GOOGLE_REVOKE_URL: z.url().default("https://oauth2.googleapis.com/revoke"),
+  INTEGRATIONS_ENCRYPTION_KEY: blankAsUndefined(z.string().optional()),
 });
 
 const parsed = envSchema.safeParse(process.env);

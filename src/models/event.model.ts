@@ -9,9 +9,11 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
+import { externalCalendars } from "@/models/integration.model";
 import { categories } from "@/models/task.model";
 import { users } from "@/models/user.model";
 import { workspaces } from "@/models/workspace.model";
@@ -21,6 +23,8 @@ export const eventStatusEnum = pgEnum("event_status", [
   "tentative",
   "cancelled",
 ]);
+
+export const eventSourceEnum = pgEnum("event_source", ["avenoir", "google"]);
 
 export const events = pgTable(
   "events",
@@ -37,6 +41,15 @@ export const events = pgTable(
     allDay: boolean("all_day").notNull().default(false),
     categoryId: varchar("category_id", { length: 64 }).notNull(),
     status: eventStatusEnum().notNull().default("confirmed"),
+    source: eventSourceEnum().notNull().default("avenoir"),
+    externalCalendarId: uuid("external_calendar_id").references(
+      () => externalCalendars.id,
+      {
+        onDelete: "cascade",
+      },
+    ),
+    externalId: varchar("external_id", { length: 1024 }),
+    externalUrl: text("external_url"),
     createdById: uuid("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -55,6 +68,13 @@ export const events = pgTable(
       foreignColumns: [categories.workspaceId, categories.id],
     }),
     index("event_range_idx").on(t.workspaceId, t.startAt, t.endAt),
+    uniqueIndex("event_external_unique")
+      .on(t.externalCalendarId, t.externalId)
+      .where(sql`${t.externalCalendarId} IS NOT NULL`),
+    check(
+      "event_external_source",
+      sql`(${t.source} = 'avenoir') = (${t.externalCalendarId} IS NULL)`,
+    ),
     check(
       "event_end_after_start",
       sql`(${t.allDay} AND ${t.endAt} >= ${t.startAt}) OR ${t.endAt} > ${t.startAt}`,
@@ -80,3 +100,4 @@ export const eventAttendees = pgTable(
 
 export type CalendarEvent = typeof events.$inferSelect;
 export type EventStatus = (typeof eventStatusEnum.enumValues)[number];
+export type EventSource = (typeof eventSourceEnum.enumValues)[number];

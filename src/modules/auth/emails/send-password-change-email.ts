@@ -1,4 +1,4 @@
-import { env } from "@/config/env";
+import { appUrl, env } from "@/config/env";
 import { resend } from "@/lib/resend";
 import { escapeHTML } from "./render";
 
@@ -19,7 +19,7 @@ export const sendPasswordChangeEmail = async (
           ? `Bonjour ${escapeHTML(name)} !`
           : `Bonjour ${escapeHTML(email)} !`,
         CHANGED_AT: formatDate(changedAt, timeZone),
-        ASSISTANT: `${env.CORS_ORIGINS}/assistant`,
+        ASSISTANT: `${appUrl}/assistant`,
       },
     },
   });

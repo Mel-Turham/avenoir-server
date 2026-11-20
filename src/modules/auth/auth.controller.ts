@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import type { z } from "zod";
-import { env, isProd } from "@/config/env";
+import { appUrl, env, isProd } from "@/config/env";
 import { sendSuccessResponse } from "@/lib/api-response";
 import { HttpError } from "@/lib/http-error";
 import { OAUTH_COOKIE, OAUTH_COOKIE_PATH } from "@/modules/auth/auth.constant";
@@ -171,7 +171,7 @@ export const googleCallbackController = async (req: Request, res: Response) => {
     res.clearCookie(OAUTH_COOKIE, {
       path: OAUTH_COOKIE_PATH,
     });
-    return res.redirect(`${env.CORS_ORIGINS}/signin?error=${raison}`);
+    return res.redirect(`${appUrl}/login?error=${raison}`);
   };
 
   const { code, state, error } = req.query;
@@ -207,7 +207,7 @@ export const googleCallbackController = async (req: Request, res: Response) => {
       path: OAUTH_COOKIE_PATH,
     });
     setRefreshCookie(res, refreshToken);
-    return res.redirect(`${env.CORS_ORIGINS}/auth/callback`);
+    return res.redirect(`${appUrl}/auth/callback`);
   } catch (error) {
     req.log.error({ error }, "Google sign-in failed");
     return fail("google_failed");

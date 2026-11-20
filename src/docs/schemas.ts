@@ -263,6 +263,17 @@ export const dashboardSchema = z.object({
   }).describe("Disponibilité actuelle de l'équipe, selon le statut calculé"),
 });
 
+export const timezoneSchema = z.object({
+  id: z.string().describe("Identifiant IANA, à envoyer dans `timezone` (ex. `Europe/Paris`)"),
+  city: z.string().describe("Ville de référence (ex. `Paris`, `Buenos Aires`)"),
+  region: z.string().nullable().describe("Continent ou océan IANA (ex. `Europe`), `null` pour `UTC`"),
+  name: z.string().describe("Nom du fuseau en français (ex. « heure d’Europe centrale »)"),
+  abbreviation: z.string().nullable().describe("Abréviation courante (ex. `CET`, `EST`), `null` si aucune n'est usuelle"),
+  offset: z.int().describe("Décalage actuel avec UTC, en secondes (heure d'été comprise)"),
+  offsetLabel: z.string().describe("Décalage actuel au format `±HH:MM`"),
+  label: z.string().describe("Libellé prêt à afficher (ex. `(UTC+01:00) Paris`)"),
+});
+
 export const categoryStatsSchema = z.object({
   categoryId: z.string(),
   upcoming: z.int().describe("Événements pas encore terminés (hors annulés)"),

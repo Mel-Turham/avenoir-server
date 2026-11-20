@@ -1,8 +1,8 @@
-import { env } from "@/config/env";
+import { appUrl, env } from "@/config/env";
 import { resend } from "@/lib/resend";
 import { escapeHTML } from "./render";
 
-const APP_URL = `${env.CORS_ORIGINS}/dashboard`;
+const APP_URL = `${appUrl}/dashboard`;
 export const sendWelcomeEmail = async (email: string, name: string | null) => {
   const { error } = await resend.emails.send({
     from: env.EMAIL_FROM,

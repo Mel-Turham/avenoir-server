@@ -13,6 +13,7 @@ const IMAGE_SIZE = 512;
 const IMAGE_FOLDERS = {
   avatar: `${env.CLOUDINARY_FOLDER}/avatars`,
   workspace: `${env.CLOUDINARY_FOLDER}/workspaces`,
+  conversation: `${env.CLOUDINARY_FOLDER}/conversations`,
 } as const;
 
 type ImageKind = keyof typeof IMAGE_FOLDERS;

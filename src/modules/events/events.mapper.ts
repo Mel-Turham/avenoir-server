@@ -15,8 +15,10 @@ export const toEvent = (
   categoryId: event.categoryId,
   attendeeIds,
   status: event.status,
+  source: event.source,
+  ...(event.externalUrl ? { externalUrl: event.externalUrl } : {}),
   createdById: event.createdById,
-  canEdit,
+  canEdit: canEdit && event.source === "avenoir",
   createdAt: event.createdAt,
   updatedAt: event.updatedAt,
 });

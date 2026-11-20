@@ -21,6 +21,7 @@ import {
   signUpUserSchema,
   taskColumnSchema,
   taskSchema,
+  timezoneSchema,
   userSchema,
   workspaceSchema,
 } from "@/docs/schemas";
@@ -73,6 +74,7 @@ import {
   updateColumnSchema,
   updateTaskSchema,
 } from "@/modules/tasks/tasks.schema";
+import { timezoneListQuerySchema } from "@/modules/timezones/timezones.schema";
 import { REFRESH_COOKIE } from "@/utils/cookies";
 
 type JsonSchema = Record<string, unknown>;
@@ -102,6 +104,7 @@ const COMPONENTS = {
   MemberStats: memberStatsSchema,
   Dashboard: dashboardSchema,
   CategoryStats: categoryStatsSchema,
+  Timezone: timezoneSchema,
   Pagination: paginationSchema,
   Error: errorSchema,
 } as const;
@@ -482,6 +485,21 @@ const operations: Operation[] = [
       schema: success({ accessToken: { type: "string" } }),
     },
     errors: [400],
+  },
+
+  {
+    method: "get",
+    path: "/timezones",
+    tag: "Fuseaux horaires",
+    summary: "Lister et rechercher les fuseaux horaires",
+    description:
+      "Route publique, 20 fuseaux par page par défaut. `search` filtre sur l'identifiant, la ville, le nom, l'abréviation et le décalage ; plusieurs mots doivent tous correspondre. La réponse peut être mise en cache une heure.",
+    query: timezoneListQuerySchema,
+    ok: {
+      description: "Fuseaux horaires",
+      schema: paginated({ timezones: arrayOf("Timezone") }),
+    },
+    errors: [422],
   },
 
   {
@@ -875,13 +893,13 @@ const operations: Operation[] = [
     path: "/workspaces/:workspaceId/categories/:categoryId",
     tag: "Catégories",
     summary: "Supprimer une catégorie",
-    description: "Ses tâches et ses événements passent dans la première catégorie restante. Impossible de supprimer la dernière catégorie de l'espace.",
+    description: "Ses tâches et ses événements passent dans la première catégorie restante, renvoyée dans `fallbackCategoryId`. La dernière catégorie de l'espace ne peut être supprimée que si rien ne l'utilise ; `fallbackCategoryId` vaut alors `null`.",
     auth: true,
     params: categoryParamsSchema,
     ok: {
       description: "Catégorie supprimée",
       schema: success({
-        fallbackCategoryId: { type: "string", description: "Catégorie qui reçoit les tâches" },
+        fallbackCategoryId: { type: ["string", "null"], description: "Catégorie qui reçoit les tâches, `null` si la dernière catégorie a été supprimée" },
         movedTasks: { type: "integer", description: "Nombre de tâches déplacées" },
         movedEvents: { type: "integer", description: "Nombre d'événements déplacés" },
       }),
