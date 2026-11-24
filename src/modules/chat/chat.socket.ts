@@ -218,6 +218,7 @@ export const registerChatHandlers = async (socket: AppSocket) => {
     if (!session || session.userId !== userId) {
       throw new HttpError(401, "Session invalide ou expirée");
     }
+    socket.data.sessionId = session.sessionId;
     socket.data.expiresAt = session.expiresAt;
     scheduleExpiry(socket);
     return { expiresAt: new Date(session.expiresAt) };

@@ -1,10 +1,10 @@
-import { jwtVerify, SignJWT } from "jose";
+import { type JWTPayload, jwtVerify, SignJWT } from "jose";
 import { env } from "@/config/env";
 
 const SECRET = new TextEncoder().encode(env.JWT_ACCESS_TOKEN_SECRET);
 
-export const signAccessToken = async (userId: string) =>
-  new SignJWT({})
+export const signAccessToken = async (userId: string, sessionId: string) =>
+  new SignJWT({ sid: sessionId })
     .setProtectedHeader({
       alg: "HS256",
     })
@@ -19,3 +19,6 @@ export const verifyAccessToken = async (token: string) => {
   });
   return payload;
 };
+
+export const sessionIdOf = (payload: JWTPayload) =>
+  typeof payload.sid === "string" && payload.sid ? payload.sid : undefined;

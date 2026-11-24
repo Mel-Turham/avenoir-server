@@ -3,8 +3,13 @@ import { db } from "@/config/db";
 import { deleteAvatar, uploadAvatar } from "@/lib/cloudinary";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
-import { sessions, userSettings, users } from "@/models";
-import { createSession, type SessionMeta } from "@/modules/auth/auth.service";
+import { markSessionsRevoked } from "@/lib/session-revocation";
+import { userSettings, users } from "@/models";
+import {
+  createSession,
+  revokeUserSessions,
+  type SessionMeta,
+} from "@/modules/auth/auth.service";
 import { sendPasswordChangeEmail } from "@/modules/auth/emails";
 import { toPublicSettings, toPublicUser } from "@/modules/users/users.mapper";
 import { deleteOwnedWorkspaceImages } from "@/modules/workspaces/workspaces.service";
@@ -119,7 +124,7 @@ export const changePasswordService = async (
 
   const passwordHash = await hashPassword(newPassword);
 
-  const { session, updatedAt } = await db.transaction(async (tx) => {
+  const { session, updatedAt, revokedIds } = await db.transaction(async (tx) => {
     const [updated] = await tx
       .update(users)
       .set({ passwordHash })
@@ -127,13 +132,11 @@ export const changePasswordService = async (
       .returning({ updatedAt: users.updatedAt });
     if (!updated) throw new HttpError(401, "Session invalide ou expirée");
 
-    await tx
-      .update(sessions)
-      .set({ revokedAt: new Date() })
-      .where(eq(sessions.userId, userId));
+    const revokedIds = await revokeUserSessions(tx, userId);
     const session = await createSession(tx, userId, meta);
-    return { session, updatedAt: updated.updatedAt };
+    return { session, updatedAt: updated.updatedAt, revokedIds };
   });
+  markSessionsRevoked(userId, revokedIds);
 
   await sendPasswordChangeEmail(
     user.email,

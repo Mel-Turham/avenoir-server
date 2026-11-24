@@ -9,6 +9,7 @@ import { integrationsCallbackRouter, integrationsRouter } from "@/modules/integr
 import { dashboardRouter } from "@/modules/dashboard/dashboard.routes";
 import { eventsRouter } from "@/modules/events/events.routes";
 import { tasksRouter } from "@/modules/tasks/tasks.routes";
+import { sessionsRouter } from "@/modules/sessions/sessions.routes";
 import { teamRouter } from "@/modules/team/team.routes";
 import { timezonesRouter } from "@/modules/timezones/timezones.routes";
 import userRoutes from "@/modules/users/users.routes";
@@ -29,6 +30,7 @@ router.use("/timezones", timezonesRouter);
 router.use("/users/me/invitations", receivedInvitationRouter);
 router.use("/users/me/notifications", notificationsRouter);
 router.use("/users/me/push", pushRouter);
+router.use("/users/me/sessions", sessionsRouter);
 router.use("/users", userRoutes);
 router.use("/workspaces", workspaceRouter);
 router.use("/workspaces/:workspaceId", tasksRouter);

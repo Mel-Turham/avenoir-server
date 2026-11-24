@@ -34,3 +34,14 @@ export const leaveRooms = (userId: string, rooms: string[]) => {
   if (!io || rooms.length === 0) return;
   io.in(userRoom(userId)).socketsLeave(rooms);
 };
+
+export const disconnectSessions = async (userId: string, sessionIds: string[]) => {
+  if (!io || sessionIds.length === 0) return;
+  const ids = new Set(sessionIds);
+  const sockets = await io.in(userRoom(userId)).fetchSockets();
+  for (const socket of sockets) {
+    if (!socket.data.sessionId || !ids.has(socket.data.sessionId)) continue;
+    socket.emit("session:revoked");
+    socket.disconnect(true);
+  }
+};

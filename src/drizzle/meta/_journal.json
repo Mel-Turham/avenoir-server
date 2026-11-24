@@ -99,6 +99,27 @@
       "when": 1795198504701,
       "tag": "0013_omniscient_speed_demon",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795530239810,
+      "tag": "0014_fat_giant_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795533229686,
+      "tag": "0015_session_rotated_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795545732708,
+      "tag": "0016_session_location",
+      "breakpoints": true
     }
   ]
 }

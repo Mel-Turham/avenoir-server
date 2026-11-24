@@ -47,6 +47,7 @@ export const createSocketServer = (httpServer: HttpServer) => {
       return next(authError("Trop de connexions simultanées", "TOO_MANY_CONNECTIONS"));
     }
     socket.data.userId = session.userId;
+    socket.data.sessionId = session.sessionId;
     socket.data.expiresAt = session.expiresAt;
     next();
   });
