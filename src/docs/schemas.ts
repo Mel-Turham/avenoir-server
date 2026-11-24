@@ -1,9 +1,12 @@
 import { z } from "zod";
 import {
   accentColorEnum,
+  attachmentKindEnum,
   calendarViewEnum,
+  conversationKindEnum,
   departmentEnum,
   eventStatusEnum,
+  integrationStatusEnum,
   invitationStatusEnum,
   taskColumnIconEnum,
   taskPriorityEnum,
@@ -285,4 +288,128 @@ export const categoryStatsSchema = z.object({
   nextEvent: z.lazy(() => eventSchema).nullable(),
   dailyMinutes: z.array(z.int()).length(7).describe("Minutes par jour, alignées sur `week.days`"),
   peopleIds: z.array(z.uuid()).describe("Membres participant aux événements de la semaine"),
+});
+
+export const sessionSchema = z.object({
+  id: z.uuid(),
+  current: z.boolean().describe("Session de l'appareil qui fait la requête"),
+  device: z.object({
+    type: z.enum(["desktop", "mobile", "tablet", "unknown"]),
+    browser: z.string().nullable().describe("Navigateur et version majeure (ex. `Chrome 131`)"),
+    os: z.string().nullable().describe("Système (ex. `Windows`, `iOS`)"),
+    label: z.string().describe("Libellé prêt à afficher (ex. « Chrome sur Windows »)"),
+  }),
+  userAgent: z.string().nullable(),
+  ip: z.string().nullable().describe("Adresse IP au dernier renouvellement"),
+  location: z
+    .object({
+      city: z.string().nullable(),
+      region: z.string().nullable(),
+      country: z.string().nullable().describe("Code pays ISO 3166-1 alpha-2 (ex. `CM`)"),
+    })
+    .nullable()
+    .describe("Emplacement approximatif déduit de l'adresse IP (base DB-IP Lite, consultée localement)"),
+  signedInAt: dateTime.describe("Date de connexion sur cet appareil"),
+  lastActiveAt: dateTime.describe("Dernier renouvellement du token, environ toutes les 15 min d'activité"),
+  expiresAt: dateTime.describe("Fin de la session sans activité"),
+});
+
+export const attachmentSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(attachmentKindEnum.enumValues),
+  name: z.string(),
+  url: z.url().optional().describe("URL signée et temporaire pour les fichiers, URL du lien pour `link`"),
+  size: z.int().optional().describe("Taille en octets"),
+  mimeType: z.string().optional(),
+  pages: z.int().optional().describe("Nombre de pages d'un PDF"),
+  duration: z.number().optional().describe("Durée d'un audio, en secondes"),
+  waveform: z.array(z.number().min(0).max(1)).optional().describe("Forme d'onde d'un audio"),
+  preview: z
+    .object({
+      siteName: z.string(),
+      title: z.string(),
+      description: z.string().optional(),
+      image: z.url().optional(),
+    })
+    .optional()
+    .describe("Aperçu d'un lien"),
+});
+
+export const messageSchema = z.object({
+  id: z.uuid(),
+  conversationId: z.uuid(),
+  authorId: z.uuid().nullable().describe("`null` si l'auteur a supprimé son compte"),
+  body: z.string(),
+  sentAt: dateTime,
+  attachments: z.array(attachmentSchema),
+  readBy: z.array(z.uuid()).describe("Membres qui ont lu le message, auteur compris"),
+});
+
+export const conversationSchema = z.object({
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  kind: z.enum(conversationKindEnum.enumValues),
+  name: z.string().optional().describe("Groupes uniquement"),
+  description: z.string().optional(),
+  color: color.optional(),
+  image: z.url().optional(),
+  memberIds: z.array(z.uuid()),
+  pinned: z.boolean().describe("Épinglée par l'utilisateur connecté"),
+  createdById: z.uuid().nullable(),
+  createdAt: dateTime,
+  lastMessageAt: dateTime.nullable(),
+  unreadCount: z.int(),
+  lastMessage: messageSchema.nullable(),
+  typingIds: z.array(z.uuid()).describe("Toujours vide en REST, alimenté par le temps réel"),
+  recordingIds: z.array(z.uuid()).describe("Toujours vide en REST, alimenté par le temps réel"),
+});
+
+export const notificationSchema = z.object({
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  actorId: z.uuid().optional().describe("Personne à l'origine de la notification"),
+  createdAt: dateTime,
+  readAt: dateTime.nullable(),
+  archivedAt: dateTime.nullable(),
+  payload: z
+    .object({
+      kind: z.enum([
+        "invitation",
+        "member_joined",
+        "task_reminder",
+        "message",
+        "task_assigned",
+        "task_completed",
+        "group_added",
+      ]),
+    })
+    .loose()
+    .describe("Contenu propre à chaque `kind` (tâche, conversation, invitation…)"),
+});
+
+export const googleIntegrationSchema = z.object({
+  available: z.boolean().describe("L'intégration est configurée sur le serveur"),
+  connected: z.boolean(),
+  accountEmail: z.email().optional(),
+  status: z.enum(integrationStatusEnum.enumValues).optional(),
+  lastSyncedAt: dateTime.nullable().optional(),
+  lastError: z.string().nullable().optional(),
+  syncing: z.boolean().optional(),
+  exportCalendar: z
+    .object({ name: z.string() })
+    .nullable()
+    .optional()
+    .describe("Agenda « Avenoir » créé dans Google pour y exporter les événements"),
+  connectedAt: dateTime.optional(),
+  calendars: z
+    .array(
+      z.object({
+        id: z.uuid(),
+        name: z.string(),
+        color: z.string().nullable(),
+        primary: z.boolean(),
+        selected: z.boolean().describe("Ses événements sont importés dans Avenoir"),
+      }),
+    )
+    .optional(),
 });

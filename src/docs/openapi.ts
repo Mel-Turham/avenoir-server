@@ -6,17 +6,23 @@ import {
   TAG_DESCRIPTIONS,
 } from "@/docs/descriptions";
 import {
+  attachmentSchema,
   categorySchema,
   categoryStatsSchema,
+  conversationSchema,
   dashboardSchema,
   errorSchema,
   eventSchema,
+  googleIntegrationSchema,
   invitationSchema,
   memberSchema,
   membershipSchema,
   memberStatsSchema,
+  messageSchema,
+  notificationSchema,
   paginationSchema,
   receivedInvitationSchema,
+  sessionSchema,
   settingsSchema,
   signUpUserSchema,
   taskColumnSchema,
@@ -75,6 +81,32 @@ import {
   updateTaskSchema,
 } from "@/modules/tasks/tasks.schema";
 import { timezoneListQuerySchema } from "@/modules/timezones/timezones.schema";
+import { sessionParamsSchema } from "@/modules/sessions/sessions.schema";
+import {
+  addMembersSchema,
+  attachmentListQuerySchema,
+  conversationListQuerySchema,
+  conversationMemberParamsSchema,
+  conversationParamsSchema,
+  createConversationSchema,
+  messageListQuerySchema,
+  messageParamsSchema,
+  pinSchema,
+  sendMessageSchema,
+  updateConversationSchema,
+} from "@/modules/chat/chat.schema";
+import {
+  notificationListQuerySchema,
+  notificationParamsSchema,
+  pushSubscriptionSchema,
+  pushUnsubscribeSchema,
+  readAllSchema,
+  updateNotificationSchema,
+} from "@/modules/notifications/notifications.schema";
+import {
+  calendarSelectionSchema,
+  disconnectQuerySchema,
+} from "@/modules/integrations/integrations.schema";
 import { REFRESH_COOKIE } from "@/utils/cookies";
 
 type JsonSchema = Record<string, unknown>;
@@ -105,6 +137,12 @@ const COMPONENTS = {
   Dashboard: dashboardSchema,
   CategoryStats: categoryStatsSchema,
   Timezone: timezoneSchema,
+  Session: sessionSchema,
+  Conversation: conversationSchema,
+  Message: messageSchema,
+  Attachment: attachmentSchema,
+  Notification: notificationSchema,
+  GoogleIntegration: googleIntegrationSchema,
   Pagination: paginationSchema,
   Error: errorSchema,
 } as const;
@@ -132,10 +170,11 @@ const ERRORS: Record<number, string> = {
   404: "Ressource introuvable (ou espace dont vous n'êtes pas membre)",
   409: "Conflit avec l'état actuel de la ressource",
   410: "Invitation déjà acceptée, refusée, annulée ou expirée",
-  413: "Fichier trop volumineux (5 Mo maximum)",
+  413: "Fichier trop volumineux",
   422: "Données invalides, détail par champ dans `errors`",
   429: "Trop de requêtes",
   502: "Échec de l'envoi vers Cloudinary",
+  503: "Service non configuré sur le serveur",
 };
 
 type Operation = {
@@ -149,6 +188,11 @@ type Operation = {
   query?: Shape;
   body?: z.ZodType;
   file?: string;
+  upload?: {
+    field: string;
+    description: string;
+    extra?: Record<string, JsonSchema>;
+  };
   ok: { status?: number; description: string; schema?: JsonSchema };
   errors?: number[];
 };
@@ -168,6 +212,27 @@ const parameters = (schema: Shape | undefined, location: "path" | "query") => {
 };
 
 const requestBody = (op: Operation) => {
+  if (op.upload) {
+    return {
+      required: true,
+      content: {
+        "multipart/form-data": {
+          schema: {
+            type: "object",
+            properties: {
+              [op.upload.field]: {
+                type: "array",
+                items: { type: "string", format: "binary" },
+                description: op.upload.description,
+              },
+              ...op.upload.extra,
+            },
+            required: [op.upload.field],
+          },
+        },
+      },
+    };
+  }
   if (op.file) {
     return {
       required: true,
@@ -198,7 +263,7 @@ const requestBody = (op: Operation) => {
 const responses = (op: Operation) => {
   const codes = new Set(op.errors ?? []);
   if (op.auth) codes.add(401);
-  if (op.body || op.params || op.query || op.file) codes.add(422);
+  if (op.body || op.params || op.query || op.file || op.upload) codes.add(422);
   codes.add(429);
 
   const status = op.ok.status ?? 200;
@@ -485,6 +550,40 @@ const operations: Operation[] = [
       schema: success({ accessToken: { type: "string" } }),
     },
     errors: [400],
+  },
+
+  {
+    method: "get",
+    path: "/users/me/sessions",
+    tag: "Sessions",
+    summary: "Lister mes sessions actives",
+    auth: true,
+    query: paginationQuerySchema,
+    ok: {
+      description: "Sessions actives, la session courante en premier",
+      schema: paginated({ sessions: arrayOf("Session") }),
+    },
+  },
+  {
+    method: "delete",
+    path: "/users/me/sessions",
+    tag: "Sessions",
+    summary: "Déconnecter tous les autres appareils",
+    auth: true,
+    ok: {
+      description: "Nombre de sessions révoquées",
+      schema: success({ revoked: { type: "integer", minimum: 0 } }),
+    },
+  },
+  {
+    method: "delete",
+    path: "/users/me/sessions/:sessionId",
+    tag: "Sessions",
+    summary: "Révoquer une session",
+    auth: true,
+    params: sessionParamsSchema,
+    ok: { status: 204, description: "Session révoquée" },
+    errors: [400, 404],
   },
 
   {
@@ -1158,6 +1257,434 @@ const operations: Operation[] = [
       schema: success({ invitation: ref("ReceivedInvitation") }),
     },
     errors: [404, 409, 410],
+  },
+
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/conversations",
+    tag: "Messagerie",
+    summary: "Lister mes conversations",
+    auth: true,
+    params: workspaceParamsSchema,
+    query: conversationListQuerySchema,
+    ok: {
+      description: "Conversations dont je suis membre",
+      schema: success({ conversations: arrayOf("Conversation") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/conversations",
+    tag: "Messagerie",
+    summary: "Démarrer une conversation",
+    description:
+      "`direct` : un seul autre membre, sans nom. Si la conversation existe déjà, elle est renvoyée avec `200` au lieu de `201`. `group` : un nom est requis, 100 membres maximum.",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: createConversationSchema,
+    ok: {
+      status: 201,
+      description: "Conversation créée (200 si le message direct existait déjà)",
+      schema: success({ conversation: ref("Conversation") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/conversations/:conversationId",
+    tag: "Messagerie",
+    summary: "Détail d'une conversation",
+    auth: true,
+    params: conversationParamsSchema,
+    ok: {
+      description: "Conversation",
+      schema: success({ conversation: ref("Conversation") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "patch",
+    path: "/workspaces/:workspaceId/conversations/:conversationId",
+    tag: "Messagerie",
+    summary: "Modifier un groupe",
+    description:
+      "Nom, description et couleur. Réservé à la personne qui a créé le groupe, à l'owner et aux admins de l'espace.",
+    auth: true,
+    params: conversationParamsSchema,
+    body: updateConversationSchema,
+    ok: {
+      description: "Groupe modifié",
+      schema: success({ conversation: ref("Conversation") }),
+    },
+    errors: [400, 403, 404],
+  },
+  {
+    method: "put",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/image",
+    tag: "Messagerie",
+    summary: "Changer l'image d'un groupe",
+    auth: true,
+    params: conversationParamsSchema,
+    file: "image",
+    ok: {
+      description: "Image enregistrée",
+      schema: success({ conversation: ref("Conversation") }),
+    },
+    errors: [400, 403, 404, 413, 502],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/image",
+    tag: "Messagerie",
+    summary: "Retirer l'image d'un groupe",
+    auth: true,
+    params: conversationParamsSchema,
+    ok: {
+      description: "Image retirée",
+      schema: success({ conversation: ref("Conversation") }),
+    },
+    errors: [400, 403, 404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/members",
+    tag: "Messagerie",
+    summary: "Ajouter des membres à un groupe",
+    description: "Les personnes ajoutées doivent être membres de l'espace.",
+    auth: true,
+    params: conversationParamsSchema,
+    body: addMembersSchema,
+    ok: {
+      description: "Groupe mis à jour",
+      schema: success({ conversation: ref("Conversation") }),
+    },
+    errors: [400, 403, 404],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/members/:memberId",
+    tag: "Messagerie",
+    summary: "Retirer un membre ou quitter un groupe",
+    description:
+      "Avec son propre id, on quitte le groupe. Retirer quelqu'un d'autre est réservé à la personne qui a créé le groupe, à l'owner et aux admins.",
+    auth: true,
+    params: conversationMemberParamsSchema,
+    ok: { status: 204, description: "Membre retiré" },
+    errors: [400, 403, 404],
+  },
+  {
+    method: "put",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/pin",
+    tag: "Messagerie",
+    summary: "Épingler ou désépingler",
+    description: "L'épinglage est personnel : il ne change rien pour les autres membres.",
+    auth: true,
+    params: conversationParamsSchema,
+    body: pinSchema,
+    ok: {
+      description: "État d'épinglage",
+      schema: success({
+        conversationId: { type: "string", format: "uuid" },
+        pinned: { type: "boolean" },
+      }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/read",
+    tag: "Messagerie",
+    summary: "Marquer comme lue",
+    auth: true,
+    params: conversationParamsSchema,
+    ok: {
+      description: "Date de lecture enregistrée",
+      schema: success({
+        read: {
+          type: "object",
+          properties: {
+            conversationId: { type: "string", format: "uuid" },
+            userId: { type: "string", format: "uuid" },
+            readAt: { type: "string", format: "date-time" },
+          },
+        },
+      }),
+    },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/messages",
+    tag: "Messagerie",
+    summary: "Lister les messages",
+    description:
+      "Du plus ancien au plus récent. Pour charger les messages précédents, renvoyez `nextCursor` dans `before`.",
+    auth: true,
+    params: conversationParamsSchema,
+    query: messageListQuerySchema,
+    ok: {
+      description: "Page de messages",
+      schema: success({
+        messages: arrayOf("Message"),
+        nextCursor: { type: ["string", "null"], format: "uuid" },
+      }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/messages",
+    tag: "Messagerie",
+    summary: "Envoyer un message",
+    description:
+      "Un texte, des pièces jointes déjà envoyées (`attachmentIds`), ou les deux. `clientId` est renvoyé dans l'événement `message:new` pour remplacer le message optimiste du front. 60 messages par minute.",
+    auth: true,
+    params: conversationParamsSchema,
+    body: sendMessageSchema,
+    ok: {
+      status: 201,
+      description: "Message envoyé",
+      schema: success({ message: ref("Message") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "delete",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/messages/:messageId",
+    tag: "Messagerie",
+    summary: "Supprimer un message",
+    description: "Seul l'auteur peut supprimer son message.",
+    auth: true,
+    params: messageParamsSchema,
+    ok: { status: 204, description: "Message supprimé" },
+    errors: [403, 404],
+  },
+  {
+    method: "get",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/attachments",
+    tag: "Messagerie",
+    summary: "Lister les pièces jointes",
+    description: "Pour l'onglet « Fichiers » d'une conversation, du plus récent au plus ancien.",
+    auth: true,
+    params: conversationParamsSchema,
+    query: attachmentListQuerySchema,
+    ok: {
+      description: "Page de pièces jointes",
+      schema: success({
+        attachments: {
+          type: "array",
+          items: {
+            allOf: [
+              ref("Attachment"),
+              {
+                type: "object",
+                properties: { messageId: { type: "string", format: "uuid" } },
+              },
+            ],
+          },
+        },
+        nextCursor: { type: ["string", "null"], format: "uuid" },
+      }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:workspaceId/conversations/:conversationId/attachments",
+    tag: "Messagerie",
+    summary: "Envoyer des pièces jointes",
+    description:
+      "Première étape de l'envoi d'un fichier : renvoie des `id` à passer ensuite dans `attachmentIds` du message. 5 fichiers maximum ; images et audios 10 Mo, autres fichiers 20 Mo. 100 envois par heure.",
+    auth: true,
+    params: conversationParamsSchema,
+    upload: {
+      field: "files",
+      description: "Images, audios, PDF ou documents (5 fichiers maximum)",
+      extra: {
+        duration: { type: "number", description: "Durée d'un message vocal, en secondes" },
+        waveform: {
+          type: "string",
+          description: "Forme d'onde d'un message vocal : tableau JSON de 128 nombres entre 0 et 1",
+        },
+      },
+    },
+    ok: {
+      status: 201,
+      description: "Pièces jointes enregistrées",
+      schema: success({ attachments: arrayOf("Attachment") }),
+    },
+    errors: [404, 413, 502],
+  },
+
+  {
+    method: "get",
+    path: "/users/me/notifications",
+    tag: "Notifications",
+    summary: "Lister mes notifications",
+    description:
+      "Les plus récentes d'abord. `counts` donne le nombre total par filtre pour les badges. Pour la page suivante, renvoyez `nextCursor` dans `before`.",
+    auth: true,
+    query: notificationListQuerySchema,
+    ok: {
+      description: "Page de notifications",
+      schema: success({
+        notifications: arrayOf("Notification"),
+        counts: {
+          type: "object",
+          properties: {
+            all: { type: "integer" },
+            unread: { type: "integer" },
+            archived: { type: "integer" },
+          },
+        },
+        nextCursor: { type: ["string", "null"], format: "uuid" },
+      }),
+    },
+  },
+  {
+    method: "post",
+    path: "/users/me/notifications/read-all",
+    tag: "Notifications",
+    summary: "Tout marquer comme lu",
+    description: "Dans tous les espaces, ou seulement dans `workspaceId`.",
+    auth: true,
+    body: readAllSchema,
+    ok: {
+      description: "Notifications marquées",
+      schema: success({
+        updated: { type: "integer" },
+        readAt: { type: "string", format: "date-time" },
+      }),
+    },
+  },
+  {
+    method: "patch",
+    path: "/users/me/notifications/:notificationId",
+    tag: "Notifications",
+    summary: "Lire ou archiver une notification",
+    auth: true,
+    params: notificationParamsSchema,
+    body: updateNotificationSchema,
+    ok: {
+      description: "Notification mise à jour",
+      schema: success({ notification: ref("Notification") }),
+    },
+    errors: [404],
+  },
+
+  {
+    method: "get",
+    path: "/users/me/push/config",
+    tag: "Notifications push",
+    summary: "Configuration Web Push",
+    description: "La clé publique VAPID à passer à `pushManager.subscribe()`.",
+    auth: true,
+    ok: {
+      description: "Configuration",
+      schema: success({
+        enabled: { type: "boolean" },
+        publicKey: { type: ["string", "null"] },
+      }),
+    },
+  },
+  {
+    method: "post",
+    path: "/users/me/push/subscriptions",
+    tag: "Notifications push",
+    summary: "Abonner ce navigateur",
+    description:
+      "Envoyez l'objet `PushSubscription` du navigateur (`subscription.toJSON()`). 10 navigateurs maximum par compte : le plus ancien est remplacé.",
+    auth: true,
+    body: pushSubscriptionSchema,
+    ok: {
+      status: 201,
+      description: "Navigateur abonné",
+      schema: success({
+        subscription: {
+          type: "object",
+          properties: {
+            id: { type: "string", format: "uuid" },
+            createdAt: { type: "string", format: "date-time" },
+          },
+        },
+        notifyPush: { type: "boolean", description: "Préférence `notifyPush` du compte" },
+      }),
+    },
+  },
+  {
+    method: "delete",
+    path: "/users/me/push/subscriptions",
+    tag: "Notifications push",
+    summary: "Désabonner ce navigateur",
+    auth: true,
+    body: pushUnsubscribeSchema,
+    ok: { status: 204, description: "Navigateur désabonné" },
+  },
+
+  {
+    method: "get",
+    path: "/integrations",
+    tag: "Intégrations",
+    summary: "État des intégrations",
+    auth: true,
+    ok: {
+      description: "État de Google Agenda",
+      schema: success({ google: ref("GoogleIntegration") }),
+    },
+  },
+  {
+    method: "post",
+    path: "/integrations/google/connect",
+    tag: "Intégrations",
+    summary: "Connecter Google Agenda",
+    description:
+      "Renvoie l'URL de consentement Google : redirigez le navigateur dessus (`window.location`). À la fin, Google renvoie vers `/settings/integrations?google=connected` du front, ou `?google=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `failed`).",
+    auth: true,
+    ok: {
+      description: "URL de consentement",
+      schema: success({ url: { type: "string", format: "uri" } }),
+    },
+    errors: [503],
+  },
+  {
+    method: "patch",
+    path: "/integrations/google/calendars",
+    tag: "Intégrations",
+    summary: "Choisir les agendas importés",
+    auth: true,
+    body: calendarSelectionSchema,
+    ok: {
+      description: "État mis à jour",
+      schema: success({ google: ref("GoogleIntegration") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/integrations/google/sync",
+    tag: "Intégrations",
+    summary: "Synchroniser maintenant",
+    description:
+      "Lance une synchronisation en arrière-plan ; suivez `syncing` et `lastSyncedAt` avec `GET /integrations`. 6 appels par 10 minutes.",
+    auth: true,
+    ok: {
+      status: 202,
+      description: "Synchronisation lancée",
+      schema: success({ started: { const: true } }),
+    },
+    errors: [404, 409],
+  },
+  {
+    method: "delete",
+    path: "/integrations/google",
+    tag: "Intégrations",
+    summary: "Déconnecter Google Agenda",
+    description:
+      "Révoque l'accès Google et supprime les événements importés. Avec `removeCalendar=true` (par défaut), l'agenda « Avenoir » est aussi supprimé du compte Google.",
+    auth: true,
+    query: disconnectQuerySchema,
+    ok: { status: 204, description: "Intégration supprimée" },
   },
 ];
 
