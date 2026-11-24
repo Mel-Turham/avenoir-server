@@ -90,7 +90,9 @@ export const refreshTokenController = async (req: Request, res: Response) => {
     setRefreshCookie(res, refreshToken);
     return sendSuccessResponse(res, { user, accessToken });
   } catch (err) {
-    clearRefreshCookie(res);
+    if (err instanceof HttpError && err.statusCode === 401) {
+      clearRefreshCookie(res);
+    }
     throw err;
   }
 };

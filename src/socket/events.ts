@@ -30,6 +30,8 @@ type ConversationRef = { conversationId: string };
 
 export type ServerToClientEvents = {
   "session:expired": () => void;
+  "session:revoked": () => void;
+  "calendar:synced": (payload: { workspaceId: string; syncedAt: Date }) => void;
   "chat:ready": (payload: { conversationIds: string[] }) => void;
   "conversation:new": (payload: ConversationPayload) => void;
   "conversation:updated": (
@@ -59,6 +61,7 @@ type InterServerEvents = Record<string, never>;
 
 export type SocketData = {
   userId: string;
+  sessionId?: string;
   expiresAt: number;
   expiryTimer?: ReturnType<typeof setTimeout>;
 };

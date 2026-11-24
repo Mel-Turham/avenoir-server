@@ -1,10 +1,12 @@
 import { fetch } from "bun";
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { db } from "@/config/db";
 import { env } from "@/config/env";
 import { HttpError } from "@/lib/http-error";
+import { locateIp } from "@/lib/geoip";
 import { logger } from "@/lib/logger";
+import { markSessionsRevoked } from "@/lib/session-revocation";
 import { emailVerificationTokens, sessions, users } from "@/models";
 import { passwordResets } from "@/models/password-resets.model";
 import {
@@ -53,17 +55,28 @@ export const createSession = async (
   tx: typeof db | Tx,
   userId: string,
   meta: SessionMeta,
+  signedInAt?: Date,
 ) => {
   const refreshToken = generateToken();
-  await tx.insert(sessions).values({
-    userId,
-    refreshTokenHash: hashToken(refreshToken),
-    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
-    userAgent: meta.userAgent,
-    ip: meta.ip,
-  });
-  const accessToken = await signAccessToken(userId);
+  const location = await locateIp(meta.ip);
+  const [session] = await tx
+    .insert(sessions)
+    .values({
+      userId,
+      refreshTokenHash: hashToken(refreshToken),
+      expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+      userAgent: meta.userAgent,
+      ip: meta.ip,
+      city: location?.city,
+      region: location?.region,
+      country: location?.country,
+      signedInAt,
+    })
+    .returning({ id: sessions.id });
+  if (!session) throw new HttpError(500, "Impossible d'ouvrir la session");
+  const accessToken = await signAccessToken(userId, session.id);
   return {
+    sessionId: session.id,
     accessToken,
     refreshToken,
   };
@@ -230,14 +243,34 @@ export const signInService = async (input: SignInInput, meta: SessionMeta) => {
 
 // REFRESH TOKEN
 
-export const revokeAllUserSessions = (userId: string) =>
-  db
+export const revokeUserSessions = async (
+  tx: typeof db | Tx,
+  userId: string,
+  exceptSessionId?: string,
+) => {
+  const revoked = await tx
     .update(sessions)
     .set({ revokedAt: new Date() })
-    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+    .where(
+      and(
+        eq(sessions.userId, userId),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, new Date()),
+        exceptSessionId ? ne(sessions.id, exceptSessionId) : undefined,
+      ),
+    )
+    .returning({ id: sessions.id });
+  return revoked.map((session) => session.id);
+};
 
-export const revokeSessionByToken = (refreshToken: string) =>
-  db
+export const revokeAllUserSessions = async (userId: string) => {
+  const ids = await revokeUserSessions(db, userId);
+  markSessionsRevoked(userId, ids);
+  return ids;
+};
+
+export const revokeSessionByToken = async (refreshToken: string) => {
+  const [revoked] = await db
     .update(sessions)
     .set({ revokedAt: new Date() })
     .where(
@@ -245,17 +278,20 @@ export const revokeSessionByToken = (refreshToken: string) =>
         eq(sessions.refreshTokenHash, hashToken(refreshToken)),
         isNull(sessions.revokedAt),
       ),
-    );
+    )
+    .returning({ id: sessions.id, userId: sessions.userId });
+  if (revoked) markSessionsRevoked(revoked.userId, [revoked.id]);
+};
 
 const handlePossibleReuse = async (refreshToken: string) => {
   const session = await db.query.sessions.findFirst({
     where: eq(sessions.refreshTokenHash, hashToken(refreshToken)),
-    columns: { userId: true, revokedAt: true, expiresAt: true },
+    columns: { userId: true, rotatedAt: true, expiresAt: true },
   });
 
-  if (!session?.revokedAt || session.expiresAt < new Date()) return;
+  if (!session?.rotatedAt || session.expiresAt < new Date()) return;
 
-  if (Date.now() - session.revokedAt.getTime() < REUSE_GRACE_MS) return;
+  if (Date.now() - session.rotatedAt.getTime() < REUSE_GRACE_MS) return;
 
   await revokeAllUserSessions(session.userId);
 };
@@ -265,10 +301,12 @@ export const refreshSessionService = async (
   meta: SessionMeta,
 ) => {
   const result = await db.transaction(async (tx) => {
+    const now = new Date();
     const [consumed] = await tx
       .update(sessions)
       .set({
-        revokedAt: new Date(),
+        revokedAt: now,
+        rotatedAt: now,
       })
       .where(
         and(
@@ -277,7 +315,7 @@ export const refreshSessionService = async (
           gt(sessions.expiresAt, new Date()),
         ),
       )
-      .returning({ userId: sessions.userId });
+      .returning({ userId: sessions.userId, signedInAt: sessions.signedInAt });
 
     if (!consumed) return;
     const user = await tx.query.users.findFirst({
@@ -285,10 +323,16 @@ export const refreshSessionService = async (
     });
     if (!user?.emailVerified) return null;
 
-    const tokens = await createSession(tx, user.id, meta);
+    const tokens = await createSession(
+      tx,
+      user.id,
+      meta,
+      consumed.signedInAt,
+    );
     return {
       user: toPublicUser(user),
-      ...tokens,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
     };
   });
 
@@ -410,7 +454,7 @@ export const resetPasswordService = async ({
 }: ResetPasswordInput) => {
   const passwordHash = await hashPassword(password);
 
-  const { isFirstVerification, ...user } = await db.transaction(async (tx) => {
+  const { isFirstVerification, revokedIds, ...user } = await db.transaction(async (tx) => {
     const [consumed] = await tx
       .update(passwordResets)
       .set({
@@ -453,14 +497,14 @@ export const resetPasswordService = async ({
 
     if (!user) throw new HttpError(400, "Utilisateur non trouvé");
 
-    await tx
-      .update(sessions)
-      .set({
-        revokedAt: new Date(),
-      })
-      .where(and(eq(sessions.userId, user.userId), isNull(sessions.revokedAt)));
-    return { ...user, isFirstVerification: !previous.emailVerified };
+    const revokedIds = await revokeUserSessions(tx, user.userId);
+    return {
+      ...user,
+      revokedIds,
+      isFirstVerification: !previous.emailVerified,
+    };
   });
+  markSessionsRevoked(user.userId, revokedIds);
 
   if (isFirstVerification) {
     await sendWelcomeEmail(user.email, user.name).catch((err) => {

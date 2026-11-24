@@ -1,5 +1,6 @@
+import { isSessionRevoked } from "@/lib/session-revocation";
 import type { AppSocket } from "@/socket/events";
-import { verifyAccessToken } from "@/utils";
+import { sessionIdOf, verifyAccessToken } from "@/utils";
 
 const extractToken = (raw: unknown) => {
   if (typeof raw !== "string") return null;
@@ -15,7 +16,9 @@ export const authenticate = async (raw: unknown) => {
     if (typeof payload.sub !== "string" || !payload.sub || typeof payload.exp !== "number") {
       return null;
     }
-    return { userId: payload.sub, expiresAt: payload.exp * 1000 };
+    const sessionId = sessionIdOf(payload);
+    if (isSessionRevoked(sessionId)) return null;
+    return { userId: payload.sub, sessionId, expiresAt: payload.exp * 1000 };
   } catch {
     return null;
   }

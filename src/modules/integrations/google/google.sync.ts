@@ -3,6 +3,7 @@ import { and, eq, gte, inArray, isNull, lt, lte, max, ne, notInArray, or, sql } 
 import { db } from "@/config/db";
 import { appUrl } from "@/config/env";
 import { logger } from "@/lib/logger";
+import { emitToUser } from "@/lib/realtime";
 import { shiftDate, zonedDate, zonedMidnight } from "@/lib/zoned-date";
 import {
   type CalendarIntegration,
@@ -430,9 +431,39 @@ const claim = async (integrationId: string) => {
 
 export type SyncMode = "full" | "export";
 
-export const syncIntegration = async (integrationId: string, mode: SyncMode = "full") => {
+const queued = new Map<string, SyncMode>();
+
+const queueRerun = async (integrationId: string, mode: SyncMode) => {
+  const busy = await db.query.calendarIntegrations.findFirst({
+    where: and(
+      eq(calendarIntegrations.id, integrationId),
+      eq(calendarIntegrations.status, "active"),
+    ),
+    columns: { syncStartedAt: true },
+  });
+  if (!busy?.syncStartedAt) return;
+  queued.set(integrationId, queued.get(integrationId) === "full" ? "full" : mode);
+};
+
+const runQueued = (integrationId: string) => {
+  const mode = queued.get(integrationId);
+  if (!mode) return;
+  queued.delete(integrationId);
+  syncIntegration(integrationId, mode).catch((err) => {
+    logger.warn({ err, integrationId }, "Synchronisation Google en attente échouée");
+  });
+};
+
+export const syncIntegration = async (
+  integrationId: string,
+  mode: SyncMode = "full",
+  { queueIfBusy = true }: { queueIfBusy?: boolean } = {},
+): Promise<boolean> => {
   const integration = await claim(integrationId);
-  if (!integration) return false;
+  if (!integration) {
+    if (queueIfBusy) await queueRerun(integrationId, mode);
+    return false;
+  }
   try {
     const owner = await ownerContext(integration.userId);
     if (mode === "full") {
@@ -448,10 +479,22 @@ export const syncIntegration = async (integrationId: string, mode: SyncMode = "f
       for (const calendar of selected) await importCalendar(integration, calendar, owner);
     }
     await exportEvents(integration, owner);
+    const syncedAt = new Date();
     await db
       .update(calendarIntegrations)
-      .set({ lastSyncedAt: new Date(), lastError: null, syncStartedAt: null })
+      .set({
+        ...(mode === "full" ? { lastSyncedAt: syncedAt } : {}),
+        lastError: null,
+        syncStartedAt: null,
+      })
       .where(eq(calendarIntegrations.id, integration.id));
+    if (mode === "full") {
+      emitToUser(integration.userId, "calendar:synced", {
+        workspaceId: owner.workspaceId,
+        syncedAt,
+      });
+    }
+    runQueued(integration.id);
     return true;
   } catch (err) {
     const revoked = err instanceof GoogleAuthRevokedError;
@@ -470,6 +513,8 @@ export const syncIntegration = async (integrationId: string, mode: SyncMode = "f
         ...(revoked ? { status: "revoked" as const } : forbidden ? { status: "error" as const } : {}),
       })
       .where(eq(calendarIntegrations.id, integration.id));
+    if (revoked || forbidden) queued.delete(integration.id);
+    else runQueued(integration.id);
     return false;
   }
 };
@@ -517,6 +562,6 @@ export const runCalendarSyncs = async () => {
     )
     .orderBy(sql`${calendarIntegrations.lastSyncedAt} NULLS FIRST`)
     .limit(20);
-  for (const { id } of due) await syncIntegration(id);
+  for (const { id } of due) await syncIntegration(id, "full", { queueIfBusy: false });
   return due.length;
 };
