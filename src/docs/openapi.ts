@@ -54,6 +54,7 @@ import {
   inviteSchema,
   memberParamsSchema,
   receivedInvitationParamsSchema,
+  transferOwnershipSchema,
   updateMemberSchema,
   updateWorkspaceSchema,
   workspaceParamsSchema,
@@ -710,6 +711,22 @@ const operations: Operation[] = [
     errors: [400, 403, 404],
   },
   {
+    method: "post",
+    path: "/workspaces/:workspaceId/transfer-ownership",
+    tag: "Workspaces",
+    summary: "Transférer la propriété",
+    description:
+      "Owner uniquement, pas sur l'espace personnel. `memberId` doit être un admin de l'espace : il devient owner et l'ancien owner devient admin. Renvoie l'espace vu par l'ancien owner (`myRole: admin`). `409` si les rôles ont changé entre-temps.",
+    auth: true,
+    params: workspaceParamsSchema,
+    body: transferOwnershipSchema,
+    ok: {
+      description: "Propriété transférée",
+      schema: success({ workspace: ref("Workspace") }),
+    },
+    errors: [400, 403, 404, 409],
+  },
+  {
     method: "put",
     path: "/workspaces/:workspaceId/image",
     tag: "Workspaces",
@@ -777,7 +794,7 @@ const operations: Operation[] = [
     tag: "Membres",
     summary: "Modifier un membre",
     description:
-      "`role` : owner ou admin, jamais sur l'owner. `jobTitle` et `department` : le membre lui-même, l'owner ou un admin.",
+      "`role` : l'owner gère les admins et les membres, un admin ne gère que les membres (il ne peut ni promouvoir en admin ni modifier un admin). Le rôle de l'owner ne change que par `/transfer-ownership`. `jobTitle` et `department` : le membre lui-même, ou quelqu'un qui peut gérer son rôle.",
     auth: true,
     params: memberParamsSchema,
     body: updateMemberSchema,
@@ -793,7 +810,7 @@ const operations: Operation[] = [
     tag: "Membres",
     summary: "Retirer un membre ou quitter l'espace",
     description:
-      "Owner ou admin pour retirer quelqu'un ; tout membre peut se retirer lui-même. L'owner ne peut ni quitter ni être retiré.",
+      "Tout membre peut se retirer lui-même. Pour retirer quelqu'un : l'owner retire admins et membres, un admin ne retire que des membres. L'owner ne peut ni quitter ni être retiré : il transfère d'abord la propriété.",
     auth: true,
     params: memberParamsSchema,
     ok: { status: 204, description: "Membre retiré" },
@@ -822,7 +839,7 @@ const operations: Operation[] = [
     tag: "Invitations",
     summary: "Inviter des membres",
     description:
-      "Owner ou admin, pas dans l'espace personnel. 20 adresses maximum, valables 7 jours. Les adresses refusées sont signalées dans `errors` : « Déjà membre », « Déjà invité·e », « Vous ne pouvez pas vous inviter vous-même ».",
+      "Owner ou admin, pas dans l'espace personnel. Seul l'owner peut inviter avec `role: admin`. 20 adresses maximum, valables 7 jours. Les adresses refusées sont signalées dans `errors` : « Déjà membre », « Déjà invité·e », « Vous ne pouvez pas vous inviter vous-même ».",
     auth: true,
     params: workspaceParamsSchema,
     body: inviteSchema,
@@ -839,7 +856,7 @@ const operations: Operation[] = [
     tag: "Invitations",
     summary: "Renvoyer une invitation",
     description:
-      "Owner ou admin. Nouveau lien, expiration repoussée de 7 jours. Possible tant que l'invitation n'a pas reçu de réponse.",
+      "Owner ou admin ; une invitation `admin` ne peut être renvoyée que par l'owner. Nouveau lien, expiration repoussée de 7 jours. Possible tant que l'invitation n'a pas reçu de réponse.",
     auth: true,
     params: invitationParamsSchema,
     ok: {
@@ -854,7 +871,7 @@ const operations: Operation[] = [
     tag: "Invitations",
     summary: "Révoquer une invitation",
     description:
-      "Owner ou admin. Le lien cesse de fonctionner ; l'invitation reste dans l'historique avec le statut `revoked`.",
+      "Owner ou admin ; une invitation `admin` ne peut être révoquée que par l'owner. Le lien cesse de fonctionner ; l'invitation reste dans l'historique avec le statut `revoked`.",
     auth: true,
     params: invitationParamsSchema,
     ok: {

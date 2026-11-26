@@ -12,6 +12,7 @@ import type {
   invitationTokenParamsSchema,
   memberParamsSchema,
   receivedInvitationParamsSchema,
+  TransferOwnershipInput,
   UpdateMemberInput,
   UpdateWorkspaceInput,
   workspaceParamsSchema,
@@ -35,6 +36,7 @@ import {
   resendInvitationService,
   revokeInvitationService,
   sendInvitationsService,
+  transferOwnershipService,
   updateMemberService,
   updateWorkspaceImageService,
   updateWorkspaceService,
@@ -99,6 +101,18 @@ export const deleteWorkspaceController = async (
 ) => {
   await deleteWorkspaceService(currentUserId(req), req.params.workspaceId);
   return res.status(204).end();
+};
+
+export const transferOwnershipController = async (
+  req: Request<WorkspaceParams, unknown, TransferOwnershipInput>,
+  res: Response,
+) => {
+  const workspace = await transferOwnershipService(
+    currentUserId(req),
+    req.params.workspaceId,
+    req.body,
+  );
+  return sendSuccessResponse(res, { workspace });
 };
 
 export const listMembersController = async (

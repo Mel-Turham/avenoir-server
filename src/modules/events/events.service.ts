@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, exists, ilike, inArray, lt, sql } from "driz
 import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
 import { pageMeta, pageOffset } from "@/lib/pagination";
+import { canOrOwns } from "@/lib/permissions";
 import {
   type CalendarEvent,
   categories,
@@ -34,9 +35,7 @@ export const canEdit = (
   membership: WorkspaceMember,
 ) =>
   event.source === "avenoir" &&
-  (event.createdById === userId ||
-    membership.role === "owner" ||
-    membership.role === "admin");
+  canOrOwns(membership.role, "events:edit:any", event.createdById, userId);
 
 const READ_ONLY_EXTERNAL =
   "Cet événement vient de Google Calendar : modifiez-le directement dans Google Calendar.";

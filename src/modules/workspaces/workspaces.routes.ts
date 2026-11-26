@@ -27,6 +27,7 @@ import {
   resendInvitationController,
   revokeInvitationController,
   sendInvitationsController,
+  transferOwnershipController,
   updateMemberController,
   updateWorkspaceController,
   updateWorkspaceImageController,
@@ -39,6 +40,7 @@ import {
   inviteSchema,
   memberParamsSchema,
   receivedInvitationParamsSchema,
+  transferOwnershipSchema,
   updateMemberSchema,
   updateWorkspaceSchema,
   workspaceParamsSchema,
@@ -68,6 +70,11 @@ workspaceRouter.patch(
   updateWorkspaceController,
 );
 workspaceRouter.delete("/:workspaceId", ws, deleteWorkspaceController);
+workspaceRouter.post(
+  "/:workspaceId/transfer-ownership",
+  validate({ params: workspaceParamsSchema, body: transferOwnershipSchema }),
+  transferOwnershipController,
+);
 
 workspaceRouter.put(
   "/:workspaceId/image",

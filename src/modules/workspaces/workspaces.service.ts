@@ -18,6 +18,12 @@ import { deleteImage, uploadImage } from "@/lib/cloudinary";
 import { type ErrorDetail, HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import {
+  assertCan,
+  canManageRole,
+  FORBIDDEN,
+  type Permission,
+} from "@/lib/permissions";
+import {
   type PaginationQuery,
   pageMeta,
   pageOffset,
@@ -63,6 +69,7 @@ import type {
   InvitationListQuery,
   InvitationStatusFilter,
   InviteInput,
+  TransferOwnershipInput,
   UpdateMemberInput,
   UpdateWorkspaceInput,
 } from "@/modules/workspaces/workspaces.schema";
@@ -71,10 +78,6 @@ import { generateToken, hashToken } from "@/utils";
 const WORKSPACE_NOT_FOUND = "Espace introuvable";
 const MEMBER_NOT_FOUND = "Membre introuvable";
 const INVITATION_NOT_FOUND = "Invitation introuvable";
-const FORBIDDEN = "Vous n'avez pas les droits pour cette action";
-
-const canManageMembers = (role: WorkspaceRole) =>
-  role === "owner" || role === "admin";
 
 const invitationExpiry = (from: Date) =>
   new Date(from.getTime() + INVITATION_TTL_MS);
@@ -94,12 +97,18 @@ export const getAccess = async (workspaceId: string, userId: string) => {
   return row;
 };
 
-const getManagerAccess = async (workspaceId: string, userId: string) => {
+export const getAccessWith = async (
+  workspaceId: string,
+  userId: string,
+  permission: Permission,
+) => {
   const access = await getAccess(workspaceId, userId);
-  if (!canManageMembers(access.membership.role)) {
-    throw new HttpError(403, FORBIDDEN);
-  }
+  assertCan(access.membership.role, permission);
   return access;
+};
+
+const assertCanManageRole = (actor: WorkspaceRole, target: WorkspaceRole) => {
+  if (!canManageRole(actor, target)) throw new HttpError(403, FORBIDDEN);
 };
 
 const countMembers = async (workspaceId: string) => {
@@ -229,7 +238,7 @@ export const updateWorkspaceService = async (
   workspaceId: string,
   input: UpdateWorkspaceInput,
 ) => {
-  const { membership } = await getManagerAccess(workspaceId, userId);
+  const { membership } = await getAccessWith(workspaceId, userId, "workspace:update");
   if (input.name) await assertNameAvailable(userId, input.name, workspaceId);
 
   const [workspace] = await db
@@ -250,8 +259,7 @@ export const deleteWorkspaceService = async (
   userId: string,
   workspaceId: string,
 ) => {
-  const { workspace, membership } = await getAccess(workspaceId, userId);
-  if (membership.role !== "owner") throw new HttpError(403, FORBIDDEN);
+  const { workspace } = await getAccessWith(workspaceId, userId, "workspace:delete");
   if (workspace.kind === "personal") {
     throw new HttpError(400, "L'espace personnel ne peut pas être supprimé.");
   }
@@ -277,7 +285,7 @@ export const updateWorkspaceImageService = async (
   workspaceId: string,
   buffer: Buffer,
 ) => {
-  const { membership } = await getManagerAccess(workspaceId, userId);
+  const { membership } = await getAccessWith(workspaceId, userId, "workspace:update");
 
   const uploaded = await uploadImage("workspace", workspaceId, buffer).catch(
     (err) => {
@@ -304,7 +312,7 @@ export const removeWorkspaceImageService = async (
   userId: string,
   workspaceId: string,
 ) => {
-  const { membership } = await getManagerAccess(workspaceId, userId);
+  const { membership } = await getAccessWith(workspaceId, userId, "workspace:update");
 
   const [workspace] = await db
     .update(workspaces)
@@ -386,16 +394,19 @@ export const updateMemberService = async (
 ) => {
   const { membership: actor } = await getAccess(workspaceId, userId);
   const target = await findMemberRow(workspaceId, memberId);
-  const isManager = canManageMembers(actor.role);
 
   if (role !== undefined) {
-    if (!isManager) throw new HttpError(403, FORBIDDEN);
     if (target.membership.role === "owner") {
-      throw new HttpError(400, "Le rôle du propriétaire ne peut pas être modifié.");
+      throw new HttpError(
+        400,
+        "Le rôle du propriétaire ne change que par un transfert de propriété.",
+      );
     }
+    assertCanManageRole(actor.role, target.membership.role);
+    assertCanManageRole(actor.role, role);
   }
-  if (Object.keys(profile).length > 0 && memberId !== userId && !isManager) {
-    throw new HttpError(403, FORBIDDEN);
+  if (Object.keys(profile).length > 0 && memberId !== userId) {
+    assertCanManageRole(actor.role, target.membership.role);
   }
 
   const [membership] = await db
@@ -424,12 +435,10 @@ export const removeMemberService = async (
   if (target.membership.role === "owner") {
     throw new HttpError(
       400,
-      "Le propriétaire ne peut pas quitter ni être retiré de l'espace.",
+      "Le propriétaire ne peut ni quitter ni être retiré de l'espace : transférez d'abord la propriété à un admin.",
     );
   }
-  if (memberId !== userId && !canManageMembers(actor.role)) {
-    throw new HttpError(403, FORBIDDEN);
-  }
+  if (memberId !== userId) assertCanManageRole(actor.role, target.membership.role);
 
   const leftConversations = await db.transaction(async (tx) => {
     const conversationIds = await removeFromWorkspaceConversations(tx, workspaceId, memberId);
@@ -464,6 +473,65 @@ export const removeMemberService = async (
     return conversationIds;
   });
   announceMemberRemoved(memberId, leftConversations);
+};
+
+export const transferOwnershipService = async (
+  userId: string,
+  workspaceId: string,
+  { memberId }: TransferOwnershipInput,
+) => {
+  const { workspace } = await getAccessWith(
+    workspaceId,
+    userId,
+    "workspace:transfer",
+  );
+  if (workspace.kind === "personal") {
+    throw new HttpError(
+      400,
+      "La propriété de l'espace personnel ne peut pas être transférée.",
+    );
+  }
+  if (memberId === userId) {
+    throw new HttpError(400, "Vous êtes déjà propriétaire de cet espace.");
+  }
+  const target = await findMemberRow(workspaceId, memberId);
+  if (target.membership.role !== "admin") {
+    throw new HttpError(
+      400,
+      "La propriété ne peut être transférée qu'à un admin de l'espace.",
+    );
+  }
+
+  const updated = await db.transaction(async (tx) => {
+    const roleOf = (memberUserId: string, role: WorkspaceRole) =>
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.userId, memberUserId),
+        eq(workspaceMembers.role, role),
+      );
+    const [demoted] = await tx
+      .update(workspaceMembers)
+      .set({ role: "admin" })
+      .where(roleOf(userId, "owner"))
+      .returning({ userId: workspaceMembers.userId });
+    const [promoted] = await tx
+      .update(workspaceMembers)
+      .set({ role: "owner" })
+      .where(roleOf(memberId, "admin"))
+      .returning({ userId: workspaceMembers.userId });
+    if (!demoted || !promoted) {
+      throw new HttpError(409, "Les rôles viennent de changer, réessayez.");
+    }
+    const [next] = await tx
+      .update(workspaces)
+      .set({ ownerId: memberId })
+      .where(eq(workspaces.id, workspaceId))
+      .returning();
+    return next;
+  });
+  if (!updated) throw new HttpError(404, WORKSPACE_NOT_FOUND);
+
+  return toPublicWorkspace(updated, "admin", await countMembers(workspaceId));
 };
 
 const STATUS_ERRORS: Record<Exclude<InvitationStatus, "pending">, string> = {
@@ -521,7 +589,7 @@ export const listInvitationsService = async (
   workspaceId: string,
   { status, ...page }: InvitationListQuery,
 ) => {
-  await getManagerAccess(workspaceId, userId);
+  await getAccessWith(workspaceId, userId, "invitations:manage");
   const where = and(
     eq(workspaceInvitations.workspaceId, workspaceId),
     statusFilter(status, new Date()),
@@ -553,7 +621,12 @@ export const sendInvitationsService = async (
   workspaceId: string,
   { emails, role, message }: InviteInput,
 ) => {
-  const { workspace } = await getManagerAccess(workspaceId, userId);
+  const { workspace, membership } = await getAccessWith(
+    workspaceId,
+    userId,
+    "invitations:manage",
+  );
+  assertCanManageRole(membership.role, role);
   if (workspace.kind === "personal") {
     throw new HttpError(
       400,
@@ -685,8 +758,14 @@ export const resendInvitationService = async (
   workspaceId: string,
   invitationId: string,
 ) => {
-  const { workspace } = await getManagerAccess(workspaceId, userId);
-  assertUnanswered(await findWorkspaceInvitation(workspaceId, invitationId));
+  const { workspace, membership } = await getAccessWith(
+    workspaceId,
+    userId,
+    "invitations:manage",
+  );
+  const pending = await findWorkspaceInvitation(workspaceId, invitationId);
+  assertCanManageRole(membership.role, pending.role);
+  assertUnanswered(pending);
 
   const token = generateToken();
   const now = new Date();
@@ -726,8 +805,14 @@ export const revokeInvitationService = async (
   workspaceId: string,
   invitationId: string,
 ) => {
-  await getManagerAccess(workspaceId, userId);
-  assertUnanswered(await findWorkspaceInvitation(workspaceId, invitationId));
+  const { membership } = await getAccessWith(
+    workspaceId,
+    userId,
+    "invitations:manage",
+  );
+  const pending = await findWorkspaceInvitation(workspaceId, invitationId);
+  assertCanManageRole(membership.role, pending.role);
+  assertUnanswered(pending);
 
   const [invitation] = await db
     .update(workspaceInvitations)

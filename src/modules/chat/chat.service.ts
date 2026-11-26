@@ -10,6 +10,7 @@ import {
 } from "@/lib/cloudinary";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
+import { canOrOwns } from "@/lib/permissions";
 import { conversationRoom, emitToRoom, emitToUser, joinRoom, leaveRooms } from "@/lib/realtime";
 import type { ChatUpload } from "@/middlewares/upload-chat-files";
 import {
@@ -383,7 +384,7 @@ const canManageGroup = (
   access: Awaited<ReturnType<typeof conversationAccess>>,
   userId: string,
 ) =>
-  access.conversation.createdById === userId || access.role === "owner" || access.role === "admin";
+  canOrOwns(access.role, "groups:manage:any", access.conversation.createdById, userId);
 
 const groupManagerAccess = async (userId: string, workspaceId: string, conversationId: string) => {
   const access = await conversationAccess(userId, conversationId, workspaceId);

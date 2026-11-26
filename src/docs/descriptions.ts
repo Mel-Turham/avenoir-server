@@ -135,11 +135,13 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "",
     "| Rôle | Peut |",
     "|---|---|",
-    "| `owner` | Tout, y compris supprimer l'espace. Un seul par espace ; ce rôle ne se donne pas, ne se retire pas, et l'owner ne peut pas quitter son espace. |",
-    "| `admin` | Gérer les membres, les invitations et les paramètres de l'espace |",
-    "| `member` | Créer et modifier les tâches, événements et catégories |",
+    "| `owner` | Tout, y compris supprimer l'espace, gérer les admins et transférer la propriété. Un seul par espace ; il ne peut pas quitter son espace sans d'abord transférer la propriété à un admin (`POST /workspaces/{workspaceId}/transfer-ownership`). |",
+    "| `admin` | Gérer les membres (pas les autres admins), les invitations `member`, les paramètres de l'espace, les boards et les catégories, et supprimer ou modifier le contenu de n'importe qui |",
+    "| `member` | Créer, modifier et déplacer les tâches ; créer des événements et des groupes ; supprimer ou modifier ce qu'il a créé |",
     "",
-    "Le **poste** (`member.role`) et le **département** sont propres à chaque espace : chaque membre peut modifier les siens, l'owner et les admins ceux de tout le monde.",
+    "Le champ `permissions` d'un espace liste les actions autorisées pour l'utilisateur connecté : le front s'en sert pour afficher ou masquer les actions, sans recopier ce tableau.",
+    "",
+    "Le **poste** (`member.role`) et le **département** sont propres à chaque espace : chaque membre peut modifier les siens ; l'owner peut modifier ceux de tout le monde, un admin ceux des membres.",
     "",
     "La liste renvoie `members` et `memberships` dans le même ordre : `members[i]` est l'identité de la personne, `memberships[i]` son rôle et sa date d'arrivée dans l'espace.",
   ),
@@ -163,7 +165,9 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   Boards: md(
     "Les colonnes du tableau des tâches, propres à chaque espace.",
     "",
-    "Comme sur Trello, chaque équipe construit son propre workflow : un espace démarre sans board, et ses membres créent les boards dont ils ont besoin (par exemple « À faire », « En cours », « Fait »). On peut ensuite les renommer, changer leur couleur et leur icône, et les réordonner.",
+    "Comme sur Trello, chaque équipe construit son propre workflow : un espace démarre sans board, et l'owner ou un admin crée les boards dont l'équipe a besoin (par exemple « À faire », « En cours », « Fait »). On peut ensuite les renommer, changer leur couleur et leur icône, et les réordonner.",
+    "",
+    "**Droits** : tout membre voit les boards et peut trier les tâches d'un board (`/sort`). Créer, modifier et réordonner les boards est réservé à l'owner et aux admins.",
     "",
     "Il faut au moins un board pour créer des tâches.",
     "",
@@ -172,14 +176,14 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   "Catégories": md(
     "Les catégories servent à classer les tâches et les événements du calendrier.",
     "",
-    "Un nouvel espace ne contient aucune catégorie : l'utilisateur crée les siennes. L'`id` d'une catégorie est dérivé de son nom (`Formation` donne `cat-formation`) et reste unique dans l'espace. Une catégorie nommée « Congé », « Congés », « Vacances » ou « Absence » sert à détecter les absences dans la page Équipe.",
+    "Un nouvel espace ne contient aucune catégorie : l'owner ou un admin les crée. Tout membre peut les lire ; les créer, modifier ou supprimer est réservé à l'owner et aux admins. L'`id` d'une catégorie est dérivé de son nom (`Formation` donne `cat-formation`) et reste unique dans l'espace. Une catégorie nommée « Congé », « Congés », « Vacances » ou « Absence » sert à détecter les absences dans la page Équipe.",
     "",
     "Une tâche ou un événement a toujours une catégorie : supprimer une catégorie déplace ses tâches et ses événements dans une autre, et la dernière catégorie d'un espace ne peut être supprimée que si aucune tâche ni aucun événement ne l'utilise.",
   ),
   "Tâches": md(
     "Les tâches d'un espace, rangées dans des boards.",
     "",
-    "Tous les membres de l'espace peuvent créer, modifier, déplacer et supprimer des tâches. Une tâche peut être assignée à un membre de l'espace ; retirer ce membre le désassigne de ses tâches.",
+    "Tous les membres de l'espace peuvent créer, modifier et déplacer des tâches. Seuls la personne qui a créé une tâche, l'owner et les admins peuvent la supprimer. Une tâche peut être assignée à un membre de l'espace ; retirer ce membre le désassigne de ses tâches.",
     "",
     "**Terminée** : `completed` est indépendant du board. Cocher une tâche ne la déplace pas : elle reste dans son board jusqu'à ce qu'on la déplace, selon le workflow de l'équipe. Le filtre `due=overdue` ignore les tâches terminées.",
     "",
@@ -286,7 +290,7 @@ export const OPERATION_DESCRIPTIONS: Record<string, string> = {
   "GET /workspaces/{workspaceId}/tasks/{taskId}":
     "Renvoie une tâche de l'espace. Répond `404` si la tâche n'existe pas ou appartient à un autre espace.",
   "DELETE /workspaces/{workspaceId}/tasks/{taskId}":
-    "Suppression définitive. Tout membre de l'espace peut supprimer une tâche.",
+    "Suppression définitive. Réservée à la personne qui a créé la tâche, à l'owner et aux admins.",
   "GET /workspaces/{workspaceId}/members/{memberId}":
     "Identité du membre et son rôle dans cet espace. Seules les informations destinées aux autres membres sont renvoyées.",
 };
