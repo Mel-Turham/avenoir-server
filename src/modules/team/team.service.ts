@@ -13,6 +13,7 @@ import {
   workspaceMembers,
 } from "@/models";
 import { toEvent } from "@/modules/events/events.mapper";
+import { canEdit } from "@/modules/events/events.service";
 import { getAccess } from "@/modules/workspaces/workspaces.service";
 
 export const WEEKLY_CAPACITY_MINUTES = 35 * 60;
@@ -128,8 +129,7 @@ export const computeMemberStats = async (
       nextAttendees.set(row.eventId, [...(nextAttendees.get(row.eventId) ?? []), row.userId]);
     }
   }
-  const editable = (event: CalendarEvent) =>
-    event.createdById === userId || membership.role === "owner" || membership.role === "admin";
+  const editable = (event: CalendarEvent) => canEdit(event, userId, membership);
 
   const stats = members.map((member) => {
     const weekEvents = weekRows.filter((r) => r.memberId === member.id).map((r) => r.event);

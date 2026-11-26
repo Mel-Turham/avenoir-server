@@ -6,6 +6,7 @@ import type {
   WorkspaceMember,
   WorkspaceRole,
 } from "@/models";
+import { permissionsOf } from "@/lib/permissions";
 import { toPublicUser } from "@/modules/users/users.mapper";
 
 export const toPublicWorkspace = (
@@ -19,6 +20,7 @@ export const toPublicWorkspace = (
   image: workspace.image,
   kind: workspace.kind,
   myRole,
+  permissions: permissionsOf(myRole),
   memberCount,
   createdAt: workspace.createdAt,
   updatedAt: workspace.updatedAt,

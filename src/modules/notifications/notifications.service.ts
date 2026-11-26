@@ -2,6 +2,7 @@ import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, lt, ne, notInAr
 import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
+import { rolesWith } from "@/lib/permissions";
 import { emitToUser } from "@/lib/realtime";
 import { isAllowedPushEndpoint, sendPush, vapidPublicKey, webPushEnabled } from "@/lib/web-push";
 import { zonedMidnight } from "@/lib/zoned-date";
@@ -423,7 +424,7 @@ export const notifyMemberJoined = async (workspaceId: string, memberId: string, 
     .where(
       and(
         eq(workspaceMembers.workspaceId, workspaceId),
-        inArray(workspaceMembers.role, ["owner", "admin"]),
+        inArray(workspaceMembers.role, rolesWith("members:manage")),
         ne(workspaceMembers.userId, memberId),
       ),
     );

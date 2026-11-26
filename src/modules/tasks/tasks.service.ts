@@ -15,6 +15,7 @@ import {
 import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
 import { type PaginationQuery, pageMeta, pageOffset } from "@/lib/pagination";
+import { canOrOwns } from "@/lib/permissions";
 import {
   categories,
   events,
@@ -47,7 +48,7 @@ import type {
   UpdateColumnInput,
   UpdateTaskInput,
 } from "@/modules/tasks/tasks.schema";
-import { getAccess } from "@/modules/workspaces/workspaces.service";
+import { getAccess, getAccessWith } from "@/modules/workspaces/workspaces.service";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -283,7 +284,7 @@ export const createColumnService = async (
   workspaceId: string,
   { label, color, icon }: CreateColumnInput,
 ) => {
-  await getAccess(workspaceId, userId);
+  await getAccessWith(workspaceId, userId, "boards:manage");
   const existing = await db
     .select({ id: taskColumns.id, label: taskColumns.label, position: taskColumns.position })
     .from(taskColumns)
@@ -314,7 +315,7 @@ export const updateColumnService = async (
   columnId: string,
   input: UpdateColumnInput,
 ) => {
-  await getAccess(workspaceId, userId);
+  await getAccessWith(workspaceId, userId, "boards:manage");
   await getColumnOrThrow(workspaceId, columnId);
 
   if (input.label) {
@@ -342,7 +343,7 @@ export const moveColumnService = async (
   columnId: string,
   { beforeId }: MoveColumnInput,
 ) => {
-  await getAccess(workspaceId, userId);
+  await getAccessWith(workspaceId, userId, "boards:manage");
   const moving = await getColumnOrThrow(workspaceId, columnId);
 
   const ordered = await db
@@ -420,7 +421,7 @@ export const createCategoryService = async (
   workspaceId: string,
   { name, color, description }: CreateCategoryInput,
 ) => {
-  await getAccess(workspaceId, userId);
+  await getAccessWith(workspaceId, userId, "categories:manage");
   const existing = await db
     .select({ id: categories.id, name: categories.name, position: categories.position })
     .from(categories)
@@ -452,7 +453,7 @@ export const updateCategoryService = async (
   categoryId: string,
   input: UpdateCategoryInput,
 ) => {
-  await getAccess(workspaceId, userId);
+  await getAccessWith(workspaceId, userId, "categories:manage");
   await getCategoryOrThrow(workspaceId, categoryId);
 
   if (input.name) {
@@ -479,7 +480,7 @@ export const deleteCategoryService = async (
   workspaceId: string,
   categoryId: string,
 ) => {
-  await getAccess(workspaceId, userId);
+  await getAccessWith(workspaceId, userId, "categories:manage");
   await getCategoryOrThrow(workspaceId, categoryId);
 
   const [fallback] = await db
@@ -683,7 +684,14 @@ export const deleteTaskService = async (
   workspaceId: string,
   taskId: string,
 ) => {
-  await getAccess(workspaceId, userId);
+  const { membership } = await getAccess(workspaceId, userId);
+  const task = await getTaskOrThrow(workspaceId, taskId);
+  if (!canOrOwns(membership.role, "tasks:delete:any", task.createdById, userId)) {
+    throw new HttpError(
+      403,
+      "Seuls la personne qui a créé la tâche, l'owner et les admins peuvent la supprimer.",
+    );
+  }
   const [deleted] = await db
     .delete(tasks)
     .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.id, taskId)))

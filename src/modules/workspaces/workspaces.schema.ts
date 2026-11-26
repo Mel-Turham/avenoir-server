@@ -58,6 +58,11 @@ export const updateMemberSchema = z
   });
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
 
+export const transferOwnershipSchema = z.strictObject({
+  memberId: z.uuid("Membre introuvable."),
+});
+export type TransferOwnershipInput = z.infer<typeof transferOwnershipSchema>;
+
 export const inviteSchema = z.strictObject({
   emails: z
     .array(

@@ -16,6 +16,7 @@ import {
   workspaceKindEnum,
   workspaceRoleEnum,
 } from "@/models";
+import { PERMISSIONS } from "@/lib/permissions";
 
 const color = z.enum(userColorEnum.enumValues);
 const dateTime = z.iso.datetime();
@@ -80,6 +81,9 @@ export const workspaceSchema = z.object({
     .describe("Image de l'espace. `null` : le front affiche la couleur."),
   kind: z.enum(workspaceKindEnum.enumValues),
   myRole: z.enum(workspaceRoleEnum.enumValues),
+  permissions: z
+    .array(z.enum(PERMISSIONS))
+    .describe("Actions autorisées pour l'utilisateur connecté dans cet espace, selon `myRole`."),
   memberCount: z.int(),
   createdAt: dateTime,
   updatedAt: dateTime,
