@@ -1,0 +1,173 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUN_VERSION: 1.4.2
+
+jobs:
+  static:
+    name: Typecheck & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Build
+        run: bun run build
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Audit
+        run: bun audit --audit-level=high
+
+  database:
+    name: Migrations & smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: avenoir
+          POSTGRES_PASSWORD: avenoir
+          POSTGRES_DB: avenoir_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U avenoir -d avenoir_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      PORT: 8080
+      LOG_LEVEL: warn
+      DATABASE_URL: postgres://avenoir:avenoir@localhost:5432/avenoir_ci
+      CORS_ORIGINS: http://localhost:3000
+      JOBS_ENABLED: "false"
+      API_DOCS_ENABLED: "true"
+      JWT_ACCESS_TOKEN_SECRET: ci-access-secret
+      JWT_REFRESH_TOKEN_SECRET: ci-refresh-secret
+      OTP_SECRET: ci-otp-secret
+      GOOGLE_CLIENT_ID: ci-google-client
+      GOOGLE_CLIENT_SECRET: ci-google-secret
+      GOOGLE_REDIRECT_URI: http://localhost:8080/api/v1/auth/google/callback
+      GOOGLE_AUTH_URL: https://accounts.google.com/o/oauth2/v2/auth
+      GOOGLE_TOKEN_URL: https://oauth2.googleapis.com/token
+      GOOGLE_JWKS_URL: https://www.googleapis.com/oauth2/v3/certs
+      RESEND_API_KEY: re_ci_placeholder
+      EMAIL_FROM: ci@example.com
+      RESEND_TEMPLATE_VERIFY_EMAIL: verify-email
+      RESEND_TEMPLATE_WELCOME_EMAIL: welcome-email
+      RESEND_TEMPLATE_RESET_CODE_EMAIL: reset-code-email
+      RESEND_TEMPLATE_PASSWORD_CHANGE_EMAIL: password-change-email
+      CLOUDINARY_CLOUD_NAME: ci
+      CLOUDINARY_API_KEY: ci
+      CLOUDINARY_API_SECRET: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check models and migrations are in sync
+        run: |
+          bunx drizzle-kit generate
+          if [ -n "$(git status --porcelain -- src/drizzle)" ]; then
+            echo "::error::Les modèles ont changé sans migration. Lancez 'bun run db:generate' et commitez le résultat."
+            git status --porcelain -- src/drizzle
+            exit 1
+          fi
+
+      - name: Apply migrations on a fresh database
+        run: bun run db:migrate:run
+
+      - name: Re-apply migrations (idempotence)
+        run: bun run db:migrate:run
+
+      - name: Build
+        run: bun run build
+
+      - name: Smoke test the built server
+        run: |
+          bun dist/server.js > server.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/api/v1/health > /dev/null; then break; fi
+            if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
+              echo "::error::Le serveur s'est arrêté au démarrage"
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS http://localhost:8080/api/v1/health
+          curl -fsS http://localhost:8080/api/v1/health/db
+          curl -fsS -o /dev/null http://localhost:8080/api/docs/openapi.json
+          status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/v1/workspaces)
+          if [ "$status" != "401" ]; then
+            echo "::error::GET /workspaces sans token doit répondre 401, reçu $status"
+            exit 1
+          fi
+
+      - name: Server logs
+        if: always()
+        run: |
+          [ -f server.pid ] && kill "$(cat server.pid)" 2>/dev/null || true
+          [ -f server.log ] && cat server.log || true
