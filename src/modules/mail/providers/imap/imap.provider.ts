@@ -14,6 +14,7 @@ import {
   INLINE_IMAGES_MAX,
   INLINE_IMAGES_TOTAL_BYTES,
   safeDownloadType,
+  referencedContentIds,
 } from "@/modules/mail/mail.files";
 import {
   type MailAttachmentView,
@@ -153,24 +154,26 @@ const parseSource = (source: Buffer) => simpleParser(source, { skipImageLinks: t
 const isInlineImage = (attachment: ParsedMail["attachments"][number]) =>
   Boolean(attachment.cid) && INLINE_IMAGE_TYPES.has(attachment.contentType.toLowerCase());
 
-const inlineImages = (parsed: ParsedMail) => {
+const inlineImages = (parsed: ParsedMail, html: string) => {
+  const referenced = referencedContentIds(html);
   let budget = INLINE_IMAGES_TOTAL_BYTES;
   const images = new Map<string, string>();
-  for (const attachment of parsed.attachments) {
-    if (images.size >= INLINE_IMAGES_MAX || !isInlineImage(attachment) || !attachment.cid) continue;
-    if (attachment.size > INLINE_IMAGE_MAX_BYTES || budget - attachment.size < 0) continue;
+  const embedded = new Set<number>();
+  parsed.attachments.forEach((attachment, index) => {
+    if (images.size >= INLINE_IMAGES_MAX || !isInlineImage(attachment) || !attachment.cid) return;
+    const cid = normalizeContentId(attachment.cid);
+    if (!referenced.has(cid) || images.has(cid)) return;
+    if (attachment.size > INLINE_IMAGE_MAX_BYTES || budget - attachment.size < 0) return;
     budget -= attachment.size;
-    images.set(
-      normalizeContentId(attachment.cid),
-      `data:${attachment.contentType.toLowerCase()};base64,${attachment.content.toString("base64")}`,
-    );
-  }
-  return images;
+    embedded.add(index);
+    images.set(cid, `data:${attachment.contentType.toLowerCase()};base64,${attachment.content.toString("base64")}`);
+  });
+  return { images, embedded };
 };
 
-const attachmentViews = (parsed: ParsedMail): MailAttachmentView[] =>
+const attachmentViews = (parsed: ParsedMail, embedded: Set<number>): MailAttachmentView[] =>
   parsed.attachments.flatMap((attachment, index) =>
-    isInlineImage(attachment) && attachment.contentDisposition === "inline"
+    embedded.has(index)
       ? []
       : [
           {
@@ -311,15 +314,17 @@ export const imapProvider: MailProvider = {
         const parsed = await parseSource(source);
         const summary: MailSummary = toImapSummary(message, ref.path, BigInt(ref.uidValidity), (parsed.text ?? "").replace(/\s+/g, " ").trim().slice(0, 200));
         const html = parsed.html || parsed.textAsHtml || textToHtml(parsed.text ?? "");
-        const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inlineImages(parsed) });
+        const inline = inlineImages(parsed, html);
+        const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inline.images });
+        const attachments = attachmentViews(parsed, inline.embedded);
         return {
           ...summary,
-          hasAttachments: parsed.attachments.some((a) => !isInlineImage(a)),
+          hasAttachments: attachments.length > 0,
           cc: toAddresses(message.envelope?.cc),
           bcc: toAddresses(message.envelope?.bcc),
           replyTo: toAddresses(message.envelope?.replyTo),
           body: { html: body.content, remoteImagesBlocked: body.remoteImagesBlocked },
-          attachments: attachmentViews(parsed),
+          attachments,
         };
       }),
     ),

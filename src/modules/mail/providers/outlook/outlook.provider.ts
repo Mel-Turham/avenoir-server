@@ -9,6 +9,7 @@ import {
   INLINE_IMAGES_MAX,
   INLINE_IMAGES_TOTAL_BYTES,
   safeDownloadType,
+  referencedContentIds,
 } from "@/modules/mail/mail.files";
 import { type MailFolderRole, sortMailFolders } from "@/modules/mail/mail.mapper";
 import {
@@ -145,7 +146,13 @@ const listAttachments = async (account: MailAccount, messageId: string) => {
 const isInlineImage = (attachment: GraphAttachment) =>
   attachment.isInline === true && INLINE_IMAGE_TYPES.has((attachment.contentType ?? "").toLowerCase());
 
-const loadInlineImages = async (account: MailAccount, messageId: string, attachments: GraphAttachment[]) => {
+const loadInlineImages = async (
+  account: MailAccount,
+  messageId: string,
+  attachments: GraphAttachment[],
+  html: string,
+) => {
+  const referenced = referencedContentIds(html);
   let budget = INLINE_IMAGES_TOTAL_BYTES;
   const candidates = attachments
     .filter((a) => isInlineImage(a) && (a.size ?? 0) <= INLINE_IMAGE_MAX_BYTES)
@@ -163,13 +170,16 @@ const loadInlineImages = async (account: MailAccount, messageId: string, attachm
     ),
   );
   const images = new Map<string, string>();
+  const embedded = new Set<string>();
   for (const attachment of loaded) {
     if (!attachment?.contentId || !attachment.contentBytes) continue;
     const type = (attachment.contentType ?? "").toLowerCase();
-    if (!INLINE_IMAGE_TYPES.has(type)) continue;
-    images.set(normalizeContentId(attachment.contentId), `data:${type};base64,${attachment.contentBytes}`);
+    const cid = normalizeContentId(attachment.contentId);
+    if (!INLINE_IMAGE_TYPES.has(type) || !referenced.has(cid)) continue;
+    images.set(cid, `data:${type};base64,${attachment.contentBytes}`);
+    embedded.add(attachment.id);
   }
-  return images;
+  return { images, embedded };
 };
 
 const toGraphRecipients = (list: RecipientInput[]): GraphRecipient[] =>
@@ -295,16 +305,18 @@ export const outlookProvider: MailProvider = {
     });
     const html = message.body?.content ?? "";
     const hasCid = /cid:/i.test(html);
-    const attachments = message.hasAttachments || hasCid ? await listAttachments(account, messageId) : [];
-    const inlineImages = hasCid ? await loadInlineImages(account, messageId, attachments) : undefined;
-    const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages });
+    const attachments = await listAttachments(account, messageId);
+    const inline = hasCid ? await loadInlineImages(account, messageId, attachments, html) : null;
+    const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inline?.images });
+    const listed = attachments.filter((a) => !inline?.embedded.has(a.id));
     return {
       ...toMailSummary(message),
+      hasAttachments: listed.length > 0,
       cc: toAddresses(message.ccRecipients),
       bcc: toAddresses(message.bccRecipients),
       replyTo: toAddresses(message.replyTo),
       body: { html: body.content, remoteImagesBlocked: body.remoteImagesBlocked },
-      attachments: attachments.filter((a) => !isInlineImage(a)).map(toAttachmentView),
+      attachments: listed.map(toAttachmentView),
     };
   },
 
