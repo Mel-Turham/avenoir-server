@@ -9,6 +9,7 @@ import { validatedQuery } from "@/middlewares/validate";
 import type {
   AccountParams,
   AttachmentParams,
+  CreateAccountInput,
   DeleteMessageQuery,
   DiscoverInput,
   FoldersQuery,
@@ -18,10 +19,12 @@ import type {
   MessageQuery,
   ReplyMessageInput,
   SendMessageInput,
+  UpdateAccountInput,
   UpdateMessageInput,
 } from "@/modules/mail/mail.schema";
 import { discoverMailSettings } from "@/modules/mail/mail.discovery";
 import {
+  createAccountService,
   deleteAccountService,
   deleteMessageService,
   downloadAttachmentService,
@@ -32,6 +35,7 @@ import {
   listMessagesService,
   replyMessageService,
   sendMessageService,
+  updateAccountService,
   updateMessageService,
 } from "@/modules/mail/mail.service";
 
@@ -51,6 +55,17 @@ export const discoverController = async (req: Request<Record<string, never>, unk
 
 export const listAccountsController = async (req: Request, res: Response) => {
   return sendSuccessResponse(res, await listAccountsService(currentUserId(req)));
+};
+
+export const createAccountController = async (
+  req: Request<Record<string, never>, unknown, CreateAccountInput>,
+  res: Response,
+) => {
+  return sendSuccessResponse(res, await createAccountService(currentUserId(req), req.body), 201);
+};
+
+export const updateAccountController = async (req: Request<AccountParams, unknown, UpdateAccountInput>, res: Response) => {
+  return sendSuccessResponse(res, await updateAccountService(currentUserId(req), req.params.accountId, req.body));
 };
 
 export const deleteAccountController = async (req: Request<AccountParams>, res: Response) => {

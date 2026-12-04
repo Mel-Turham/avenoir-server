@@ -167,6 +167,13 @@ export const mailSendLimiter = createLimiter({
   message: "Trop de mails envoyés, réessayez dans quelques minutes.",
 });
 
+export const mailAccountLimiter = createLimiter({
+  windowMs: 15 * MIN,
+  limit: 10,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de tentatives de connexion de compte mail, réessayez dans quelques minutes.",
+});
+
 export const mailDiscoverLimiter = createLimiter({
   windowMs: 10 * MIN,
   limit: 30,

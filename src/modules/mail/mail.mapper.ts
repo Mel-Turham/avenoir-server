@@ -61,3 +61,12 @@ export type MailAccountView = {
 };
 
 export type MailRealtimeMode = "webhook" | "polling" | "idle";
+
+const ROLE_ORDER: MailFolderRole[] = ["inbox", "drafts", "sent", "archive", "junk", "deleted"];
+
+export const sortMailFolders = (folders: MailFolderView[]) =>
+  folders.sort((a, b) => {
+    const ra = a.role ? ROLE_ORDER.indexOf(a.role) : ROLE_ORDER.length;
+    const rb = b.role ? ROLE_ORDER.indexOf(b.role) : ROLE_ORDER.length;
+    return ra - rb || a.name.localeCompare(b.name, "fr");
+  });

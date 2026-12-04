@@ -3,9 +3,8 @@ import { HttpError } from "@/lib/http-error";
 import { fetchPublicText, isValidHostname } from "@/lib/network-guard";
 import { logger } from "@/lib/logger";
 import { findProvider } from "@/modules/mail/providers";
+import { ALLOWED_IMAP, ALLOWED_SMTP, type MailSecurity, type ServerSettings } from "@/modules/mail/mail.servers";
 
-export type MailSecurity = "tls" | "starttls";
-export type ServerSettings = { host: string; port: number; security: MailSecurity };
 
 export type DiscoverySource = "known" | "autoconfig" | "ispdb" | "srv" | "guess";
 
@@ -33,8 +32,6 @@ export type PasswordDiscovery = {
 
 export type MailDiscovery = OAuthDiscovery | PasswordDiscovery;
 
-export const ALLOWED_IMAP: Record<number, MailSecurity> = { 993: "tls", 143: "starttls" };
-export const ALLOWED_SMTP: Record<number, MailSecurity> = { 465: "tls", 587: "starttls" };
 
 const MICROSOFT_DOMAINS = new Set([
   "outlook.com", "outlook.fr", "outlook.be", "outlook.de", "outlook.es", "outlook.it",

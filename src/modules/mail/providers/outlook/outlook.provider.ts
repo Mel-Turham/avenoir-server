@@ -3,7 +3,14 @@ import { logger } from "@/lib/logger";
 import type { MailUpload } from "@/middlewares/upload-mail-files";
 import type { MailAccount } from "@/models";
 import { REVOKED_MESSAGE } from "@/modules/mail/mail.account";
-import type { MailFolderRole, MailFolderView } from "@/modules/mail/mail.mapper";
+import {
+  INLINE_IMAGE_MAX_BYTES,
+  INLINE_IMAGE_TYPES,
+  INLINE_IMAGES_MAX,
+  INLINE_IMAGES_TOTAL_BYTES,
+  safeDownloadType,
+} from "@/modules/mail/mail.files";
+import { type MailFolderRole, sortMailFolders } from "@/modules/mail/mail.mapper";
 import {
   normalizeContentId,
   sanitizeMailHtml,
@@ -46,13 +53,8 @@ import {
 } from "@/modules/mail/providers/outlook/outlook.types";
 import type { MailProvider } from "@/modules/mail/providers/provider";
 
-const MB = 1024 * 1024;
 const DIRECT_ATTACHMENT_LIMIT = 3_000_000;
 const UPLOAD_CHUNK_BYTES = 320 * 1024 * 12;
-const INLINE_IMAGE_MAX_BYTES = MB;
-const INLINE_IMAGES_TOTAL_BYTES = 4 * MB;
-const INLINE_IMAGES_MAX = 20;
-const INLINE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]);
 const MAX_FOLDER_PAGES = 3;
 const PREFER_HTML = 'outlook.body-content-type="html"';
 
@@ -96,8 +98,6 @@ const ROLE_BY_WELL_KNOWN: Record<string, MailFolderRole> = {
   archive: "archive",
 };
 
-const ROLE_ORDER: MailFolderRole[] = ["inbox", "drafts", "sent", "archive", "junk", "deleted"];
-
 type BatchResponse = { responses?: { id: string; status: number; body?: { id?: string } }[] };
 
 const wellKnownFolderIds = async (account: MailAccount) => {
@@ -118,13 +118,6 @@ const wellKnownFolderIds = async (account: MailAccount) => {
   }
   return roles;
 };
-
-const sortFolders = (folders: MailFolderView[]) =>
-  folders.sort((a, b) => {
-    const ra = a.role ? ROLE_ORDER.indexOf(a.role) : ROLE_ORDER.length;
-    const rb = b.role ? ROLE_ORDER.indexOf(b.role) : ROLE_ORDER.length;
-    return ra - rb || a.name.localeCompare(b.name, "fr");
-  });
 
 const loadFolders = async (account: MailAccount, path: string) => {
   const folders: GraphFolder[] = [];
@@ -178,10 +171,6 @@ const loadInlineImages = async (account: MailAccount, messageId: string, attachm
   }
   return images;
 };
-
-const UNSAFE_INLINE_TYPES =
-  /^(?:text\/html|text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml|application\/javascript|text\/javascript)$/i;
-const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i;
 
 const toGraphRecipients = (list: RecipientInput[]): GraphRecipient[] =>
   list.map((r) => ({ emailAddress: { address: r.email, ...(r.name ? { name: r.name } : {}) } }));
@@ -279,7 +268,7 @@ export const outlookProvider: MailProvider = {
     const path = parentId ? `${folderPath(parentId)}/childFolders` : "/me/mailFolders";
     const [folders, roles] = await Promise.all([loadFolders(account, path), wellKnownFolderIds(account)]);
     await rememberInboxId(account, [...roles].find(([, role]) => role === "inbox")?.[0]);
-    return sortFolders(folders.map((f) => toFolderView(f, roles.get(f.id) ?? null)));
+    return sortMailFolders(folders.map((f) => toFolderView(f, roles.get(f.id) ?? null)));
   },
 
   listMessages: async (account, input) => {
@@ -360,9 +349,7 @@ export const outlookProvider: MailProvider = {
     }
     const res = await graphFetch(account, `${path}/$value`);
     if (!res.body) throw new HttpError(404, "Pièce jointe introuvable.");
-    const declared = view.kind === "item" ? "message/rfc822" : (view.contentType.split(";")[0]?.trim() ?? "");
-    const contentType =
-      MIME_TYPE.test(declared) && !UNSAFE_INLINE_TYPES.test(declared) ? declared : "application/octet-stream";
+    const contentType = safeDownloadType(view.kind === "item" ? "message/rfc822" : view.contentType);
     const name = view.kind === "item" && !/\.eml$/i.test(view.name) ? `${view.name}.eml` : view.name;
     return { name, contentType, body: res.body };
   },

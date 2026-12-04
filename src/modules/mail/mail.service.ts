@@ -15,14 +15,17 @@ import {
   type DeleteMessageQuery,
   type FoldersQuery,
   type ForwardMessageInput,
+  type CreateAccountInput,
   type ListMessagesQuery,
   MAX_MAIL_ACCOUNTS,
   type MessageQuery,
   type ReplyMessageInput,
   type SendMessageInput,
+  type UpdateAccountInput,
   type UpdateMessageInput,
 } from "@/modules/mail/mail.schema";
 import { findProvider, mailProvidersAvailability, providerFor } from "@/modules/mail/providers";
+import { createImapAccount, updateImapAccount } from "@/modules/mail/providers/imap/imap.account";
 import type { MailProvider } from "@/modules/mail/providers/provider";
 
 const MESSAGE_NOT_FOUND = "Mail introuvable.";
@@ -65,6 +68,14 @@ export const listAccountsService = async (userId: string) => {
     providers: mailProvidersAvailability(),
   };
 };
+
+export const createAccountService = async (userId: string, input: CreateAccountInput) => ({
+  account: toAccountView(await createImapAccount(userId, input)),
+});
+
+export const updateAccountService = async (userId: string, accountId: string, input: UpdateAccountInput) => ({
+  account: toAccountView(await updateImapAccount(userId, accountId, input)),
+});
 
 export const deleteAccountService = async (userId: string, accountId: string) => {
   const account = await findMailAccount(userId, accountId);

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { isValidHostname } from "@/lib/network-guard";
+import { ALLOWED_IMAP, ALLOWED_SMTP, type MailSecurity } from "@/modules/mail/mail.servers";
 
 export const MAX_RECIPIENTS = 100;
 export const MAX_MAIL_ACCOUNTS = 5;
@@ -141,3 +143,42 @@ export const discoverSchema = z.strictObject({
   email: z.email("Adresse email invalide.").max(254),
 });
 export type DiscoverInput = z.infer<typeof discoverSchema>;
+
+const serverSchema = (allowed: Record<number, MailSecurity>, label: string) =>
+  z
+    .strictObject({
+      host: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .max(253)
+        .refine(isValidHostname, `Serveur ${label} invalide.`),
+      port: z.number().int(),
+      security: z.enum(["tls", "starttls"]),
+    })
+    .refine((server) => allowed[server.port] === server.security, {
+      message: `Port ou chiffrement ${label} non autorisé.`,
+      path: ["port"],
+    });
+
+const passwordSchema = z.string().min(1, "Mot de passe requis.").max(512);
+const usernameSchema = z.string().trim().min(1).max(254);
+
+export const createAccountSchema = z.strictObject({
+  email: z.email("Adresse email invalide.").max(254),
+  displayName: z.string().trim().min(1).max(120).optional(),
+  username: usernameSchema.optional(),
+  password: passwordSchema,
+  imap: serverSchema(ALLOWED_IMAP, "IMAP"),
+  smtp: serverSchema(ALLOWED_SMTP, "SMTP"),
+});
+export type CreateAccountInput = z.infer<typeof createAccountSchema>;
+
+export const updateAccountSchema = z.strictObject({
+  displayName: z.string().trim().min(1).max(120).nullable().optional(),
+  username: usernameSchema.optional(),
+  password: passwordSchema.optional(),
+  imap: serverSchema(ALLOWED_IMAP, "IMAP").optional(),
+  smtp: serverSchema(ALLOWED_SMTP, "SMTP").optional(),
+});
+export type UpdateAccountInput = z.infer<typeof updateAccountSchema>;

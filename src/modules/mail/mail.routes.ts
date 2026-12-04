@@ -1,9 +1,10 @@
 import { Router } from "express";
-import { mailDiscoverLimiter, mailSendLimiter } from "@/middlewares/rate-limit";
+import { mailAccountLimiter, mailDiscoverLimiter, mailSendLimiter } from "@/middlewares/rate-limit";
 import { requireAuth } from "@/middlewares/require-auth";
 import { uploadMailMessage } from "@/middlewares/upload-mail-files";
 import { validate } from "@/middlewares/validate";
 import {
+  createAccountController,
   deleteAccountController,
   discoverController,
   deleteMessageController,
@@ -15,11 +16,13 @@ import {
   listMessagesController,
   replyMessageController,
   sendMessageController,
+  updateAccountController,
   updateMessageController,
 } from "@/modules/mail/mail.controller";
 import {
   accountParamsSchema,
   attachmentParamsSchema,
+  createAccountSchema,
   deleteMessageQuerySchema,
   discoverSchema,
   foldersQuerySchema,
@@ -29,6 +32,7 @@ import {
   messageQuerySchema,
   replyMessageSchema,
   sendMessageSchema,
+  updateAccountSchema,
   updateMessageSchema,
 } from "@/modules/mail/mail.schema";
 
@@ -40,6 +44,13 @@ const MESSAGE = `${ACCOUNT}/messages/:messageId`;
 
 mailRouter.post("/discover", mailDiscoverLimiter, validate({ body: discoverSchema }), discoverController);
 mailRouter.get("/accounts", listAccountsController);
+mailRouter.post("/accounts", mailAccountLimiter, validate({ body: createAccountSchema }), createAccountController);
+mailRouter.patch(
+  ACCOUNT,
+  mailAccountLimiter,
+  validate({ params: accountParamsSchema, body: updateAccountSchema }),
+  updateAccountController,
+);
 mailRouter.delete(ACCOUNT, validate({ params: accountParamsSchema }), deleteAccountController);
 
 mailRouter.get(
