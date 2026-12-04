@@ -1973,6 +1973,19 @@ const operations: Operation[] = [
     errors: [404, 409, 502, 503],
   },
   {
+    method: "get",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId/thread",
+    tag: "Mails",
+    summary: "Lire une conversation",
+    description:
+      "Tous les mails de la conversation du mail donné, reçus et envoyés, du plus ancien au plus récent (30 au plus, les plus récents), le mail donné toujours inclus. Les brouillons sont exclus. Chaque mail a son propre `id` et `folderId` : il se marque, se déplace ou reçoit une réponse avec les routes habituelles. Gmail : la conversation de Gmail, cherchée dans « Tous les messages ». Outlook : `conversationId`. Autres boîtes IMAP : en-têtes `Message-ID`, `In-Reply-To` et `References`, dans le dossier du mail, la boîte de réception et « Envoyés ».",
+    auth: true,
+    params: mailParamsSchema,
+    query: mailMessageQuerySchema,
+    ok: { description: "Mails de la conversation", schema: success({ messages: arrayOf("MailMessage") }) },
+    errors: [404, 409, 502, 503],
+  },
+  {
     method: "patch",
     path: "/users/me/mail/accounts/:accountId/messages/:messageId",
     tag: "Mails",

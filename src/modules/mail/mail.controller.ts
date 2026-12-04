@@ -32,6 +32,7 @@ import {
   downloadAttachmentService,
   forwardMessageService,
   getMessageService,
+  getThreadService,
   listAccountsService,
   listFoldersService,
   listMessagesService,
@@ -98,6 +99,14 @@ export const getMessageController = async (req: Request<MessageParams>, res: Res
   return sendSuccessResponse(
     res,
     await getMessageService(currentUserId(req), accountId, messageId, validatedQuery<MessageQuery>(req)),
+  );
+};
+
+export const getThreadController = async (req: Request<MessageParams>, res: Response) => {
+  const { accountId, messageId } = req.params;
+  return sendSuccessResponse(
+    res,
+    await getThreadService(currentUserId(req), accountId, messageId, validatedQuery<MessageQuery>(req)),
   );
 };
 

@@ -126,6 +126,11 @@ export const getMessageService = (userId: string, accountId: string, messageId: 
     message: withSenderLogo(await provider.getMessage(account, messageId, query)),
   }));
 
+export const getThreadService = (userId: string, accountId: string, messageId: string, query: MessageQuery) =>
+  withAccount(userId, accountId, MESSAGE_NOT_FOUND, async (provider, account) => ({
+    messages: (await provider.getThread(account, messageId, query)).map(withSenderLogo),
+  }));
+
 export const updateMessageService = (
   userId: string,
   accountId: string,

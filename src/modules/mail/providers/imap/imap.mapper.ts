@@ -12,7 +12,37 @@ export const SUMMARY_QUERY: FetchQueryObject = {
   bodyStructure: true,
   internalDate: true,
   size: true,
-  headers: ["importance", "x-priority"],
+  threadId: true,
+  headers: ["importance", "x-priority", "message-id", "in-reply-to", "references"],
+};
+
+const MESSAGE_ID = /<[^<>\s]+>/g;
+const MAX_THREAD_KEYS = 20;
+
+const headerField = (text: string, name: string) =>
+  new RegExp(`^${name}:([^\\r\\n]*(?:\\r?\\n[ \\t][^\\r\\n]*)*)`, "im").exec(text)?.[1] ?? "";
+
+const messageIdsIn = (value: string) => [...value.matchAll(MESSAGE_ID)].map((m) => m[0].toLowerCase());
+
+export type ThreadKeys = { threadId: string | null; messageId: string | null; root: string | null; related: string[] };
+
+export const threadKeysOf = (message: FetchMessageObject): ThreadKeys => {
+  const text = message.headers?.toString("latin1") ?? "";
+  const messageId = messageIdsIn(message.envelope?.messageId ?? headerField(text, "message-id"))[0] ?? null;
+  const references = messageIdsIn(headerField(text, "references"));
+  const inReplyTo = messageIdsIn(headerField(text, "in-reply-to"));
+  const related = [...new Set([...references, ...inReplyTo])].filter((id) => id !== messageId);
+  return {
+    threadId: message.threadId ?? null,
+    messageId,
+    root: references[0] ?? inReplyTo[0] ?? messageId,
+    related: related.slice(-MAX_THREAD_KEYS),
+  };
+};
+
+const conversationIdOf = (keys: ThreadKeys) => {
+  const key = keys.threadId ? `t:${keys.threadId}` : keys.root ? `r:${keys.root}` : null;
+  return key ? Buffer.from(key, "utf8").toString("base64url") : null;
 };
 
 export const toAddress = (value: MessageAddressObject | undefined): MailAddress | null => {
@@ -144,7 +174,7 @@ export const toImapSummary = (
   const flags = message.flags ?? new Set<string>();
   return {
     id: encodeMessageId({ path, uidValidity: String(uidValidity), uid: message.uid }),
-    conversationId: null,
+    conversationId: conversationIdOf(threadKeysOf(message)),
     folderId: encodeFolderId(path),
     subject: message.envelope?.subject?.trim() || "(Sans objet)",
     preview,
