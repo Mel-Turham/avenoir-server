@@ -15,6 +15,7 @@ import {
   eventSchema,
   googleIntegrationSchema,
   mailAttachmentSchema,
+  mailDiscoverySchema,
   mailFolderSchema,
   mailMessageSchema,
   mailSummarySchema,
@@ -117,6 +118,7 @@ import {
   accountParamsSchema as mailAccountParamsSchema,
   attachmentParamsSchema as mailAttachmentParamsSchema,
   deleteMessageQuerySchema as mailDeleteQuerySchema,
+  discoverSchema as mailDiscoverSchema,
   foldersQuerySchema as mailFoldersQuerySchema,
   forwardMessageSchema as mailForwardSchema,
   listMessagesQuerySchema as mailListQuerySchema,
@@ -163,6 +165,7 @@ const COMPONENTS = {
   Notification: notificationSchema,
   GoogleIntegration: googleIntegrationSchema,
   MailAccount: mailAccountSchema,
+  MailDiscovery: mailDiscoverySchema,
   MailSummary: mailSummarySchema,
   MailMessage: mailMessageSchema,
   MailFolder: mailFolderSchema,
@@ -1749,6 +1752,17 @@ const operations: Operation[] = [
     description:
       "Appelée par Microsoft Graph, pas par le front. Avec `?validationToken=…`, renvoie le token en `text/plain` (validation de l'abonnement). Sinon, accepte les notifications de changement et répond `202` tout de suite.",
     ok: { status: 202, description: "Notifications acceptées" },
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/discover",
+    tag: "Mails",
+    summary: "Détecter la configuration d'une adresse",
+    description:
+      "Première étape de l'ajout d'un compte, comme dans Thunderbird. À partir de l'adresse, le serveur cherche où est hébergée la boîte : domaines connus, enregistrements MX (Microsoft 365, Google Workspace), autoconfig du domaine, base de Thunderbird, enregistrements SRV, puis supposition. `method: oauth` : connectez avec le bouton du fournisseur. `method: password` : demandez le mot de passe et affichez les serveurs trouvés, modifiables. `422` si aucun serveur n'est trouvé : proposez la configuration manuelle. 30 appels par 10 minutes.",
+    auth: true,
+    body: mailDiscoverSchema,
+    ok: { description: "Configuration trouvée", schema: success({ discovery: ref("MailDiscovery") }) },
   },
   {
     method: "get",

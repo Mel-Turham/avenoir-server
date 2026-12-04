@@ -136,3 +136,8 @@ export const cursorSchema = z.strictObject({
   v: z.string().min(1).max(2048),
 });
 export type Cursor = z.infer<typeof cursorSchema>;
+
+export const discoverSchema = z.strictObject({
+  email: z.email("Adresse email invalide.").max(254),
+});
+export type DiscoverInput = z.infer<typeof discoverSchema>;

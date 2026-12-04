@@ -490,3 +490,37 @@ export const mailFolderSchema = z.object({
   unreadCount: z.int(),
   totalCount: z.int(),
 });
+
+const mailServerSchema = z.object({
+  host: z.string(),
+  port: z.int(),
+  security: z.enum(["tls", "starttls"]),
+});
+
+export const mailDiscoverySchema = z.discriminatedUnion("method", [
+  z.object({
+    method: z.literal("oauth").describe("Connexion par le fournisseur : redirigez vers `POST /integrations/{provider}/connect`"),
+    provider: z.enum(["outlook"]),
+    available: z.boolean().describe("Ce type de compte est configuré sur le serveur"),
+    email: z.email(),
+    providerName: z.string(),
+  }),
+  z.object({
+    method: z.literal("password").describe("Connexion IMAP/SMTP avec mot de passe"),
+    provider: z.enum(["imap"]),
+    available: z.boolean().describe("Ce type de compte est configuré sur le serveur"),
+    email: z.email(),
+    providerName: z.string().nullable(),
+    username: z.string().describe("Identifiant à proposer, modifiable"),
+    imap: mailServerSchema,
+    smtp: mailServerSchema,
+    source: z
+      .enum(["known", "autoconfig", "ispdb", "srv", "guess"])
+      .describe("D'où vient la configuration ; `guess` est une supposition à confirmer par l'utilisateur"),
+    verified: z.boolean(),
+    appPassword: z
+      .object({ url: z.url() })
+      .nullable()
+      .describe("Ce fournisseur exige un mot de passe d'application : lien vers la page où le créer"),
+  }),
+]);

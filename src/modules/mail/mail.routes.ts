@@ -1,10 +1,11 @@
 import { Router } from "express";
-import { mailSendLimiter } from "@/middlewares/rate-limit";
+import { mailDiscoverLimiter, mailSendLimiter } from "@/middlewares/rate-limit";
 import { requireAuth } from "@/middlewares/require-auth";
 import { uploadMailMessage } from "@/middlewares/upload-mail-files";
 import { validate } from "@/middlewares/validate";
 import {
   deleteAccountController,
+  discoverController,
   deleteMessageController,
   downloadAttachmentController,
   forwardMessageController,
@@ -20,6 +21,7 @@ import {
   accountParamsSchema,
   attachmentParamsSchema,
   deleteMessageQuerySchema,
+  discoverSchema,
   foldersQuerySchema,
   forwardMessageSchema,
   listMessagesQuerySchema,
@@ -36,6 +38,7 @@ mailRouter.use(requireAuth);
 const ACCOUNT = "/accounts/:accountId";
 const MESSAGE = `${ACCOUNT}/messages/:messageId`;
 
+mailRouter.post("/discover", mailDiscoverLimiter, validate({ body: discoverSchema }), discoverController);
 mailRouter.get("/accounts", listAccountsController);
 mailRouter.delete(ACCOUNT, validate({ params: accountParamsSchema }), deleteAccountController);
 

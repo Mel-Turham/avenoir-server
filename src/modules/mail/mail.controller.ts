@@ -10,6 +10,7 @@ import type {
   AccountParams,
   AttachmentParams,
   DeleteMessageQuery,
+  DiscoverInput,
   FoldersQuery,
   ForwardMessageInput,
   ListMessagesQuery,
@@ -19,6 +20,7 @@ import type {
   SendMessageInput,
   UpdateMessageInput,
 } from "@/modules/mail/mail.schema";
+import { discoverMailSettings } from "@/modules/mail/mail.discovery";
 import {
   deleteAccountService,
   deleteMessageService,
@@ -41,6 +43,10 @@ const currentUserId = (req: Pick<Request, "userId">) => {
 const contentDisposition = (name: string) => {
   const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+};
+
+export const discoverController = async (req: Request<Record<string, never>, unknown, DiscoverInput>, res: Response) => {
+  return sendSuccessResponse(res, { discovery: await discoverMailSettings(req.body.email) });
 };
 
 export const listAccountsController = async (req: Request, res: Response) => {

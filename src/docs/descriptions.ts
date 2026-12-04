@@ -334,6 +334,7 @@ export const SCHEMA_DESCRIPTIONS: Record<string, string> = {
   Notification: "Notification de l'utilisateur connecté. `readAt` et `archivedAt` sont `null` tant qu'elle n'est ni lue ni archivée.",
   GoogleIntegration: "État de la connexion à Google Agenda. Les champs autres que `available` et `connected` ne sont présents que si le compte est connecté.",
   MailAccount: "Compte mail connecté par l'utilisateur (5 au plus).",
+  MailDiscovery: "Configuration détectée pour une adresse : connexion par le fournisseur (`oauth`) ou par mot de passe IMAP/SMTP (`password`).",
   MailSummary: "Aperçu d'un mail, tel qu'il apparaît dans une liste.",
   MailMessage: "Mail complet : destinataires, corps HTML nettoyé et pièces jointes.",
   MailFolder: "Dossier de la boîte mail. `role` identifie les dossiers standards (réception, envoyés…).",
