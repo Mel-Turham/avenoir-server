@@ -2,10 +2,11 @@ import { HttpError } from "@/lib/http-error";
 import type { MailAccount } from "@/models";
 import { listMailAccounts } from "@/modules/mail/mail.account";
 import type { MailSummary } from "@/modules/mail/mail.mapper";
+import { withSenderLogo } from "@/modules/mail/mail.logos";
 import { type UnifiedCursor, type UnifiedInboxQuery, unifiedCursorSchema } from "@/modules/mail/mail.schema";
 import { findProvider } from "@/modules/mail/providers";
 
-export type UnifiedMessage = MailSummary & { accountId: string };
+export type UnifiedMessage = MailSummary & { accountId: string; senderLogo: string | null };
 
 const MAX_ACCOUNT_ERROR = 200;
 
@@ -78,7 +79,7 @@ export const unifiedInboxService = async (userId: string, { limit, cursor, unrea
   }
 
   return {
-    messages: merged.map(({ message, accountId }): UnifiedMessage => ({ ...message, accountId })),
+    messages: merged.map(({ message, accountId }): UnifiedMessage => ({ ...withSenderLogo(message), accountId })),
     nextCursor: encodeCursor(next),
     errors,
   };

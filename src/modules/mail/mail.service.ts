@@ -11,6 +11,7 @@ import {
   REVOKED_MESSAGE,
 } from "@/modules/mail/mail.account";
 import { brandOf } from "@/modules/mail/mail.brands";
+import { withSenderLogo } from "@/modules/mail/mail.logos";
 import type { MailAccountSettings, MailAccountView } from "@/modules/mail/mail.mapper";
 import {
   type DeleteMessageQuery,
@@ -115,11 +116,14 @@ export const listFoldersService = (userId: string, accountId: string, query: Fol
   }));
 
 export const listMessagesService = (userId: string, accountId: string, query: ListMessagesQuery) =>
-  withAccount(userId, accountId, FOLDER_NOT_FOUND, (provider, account) => provider.listMessages(account, query));
+  withAccount(userId, accountId, FOLDER_NOT_FOUND, async (provider, account) => {
+    const page = await provider.listMessages(account, query);
+    return { ...page, messages: page.messages.map(withSenderLogo) };
+  });
 
 export const getMessageService = (userId: string, accountId: string, messageId: string, query: MessageQuery) =>
   withAccount(userId, accountId, MESSAGE_NOT_FOUND, async (provider, account) => ({
-    message: await provider.getMessage(account, messageId, query),
+    message: withSenderLogo(await provider.getMessage(account, messageId, query)),
   }));
 
 export const updateMessageService = (
@@ -129,7 +133,7 @@ export const updateMessageService = (
   input: UpdateMessageInput,
 ) =>
   withAccount(userId, accountId, MESSAGE_NOT_FOUND, async (provider, account) => ({
-    message: await provider.updateMessage(account, messageId, input),
+    message: withSenderLogo(await provider.updateMessage(account, messageId, input)),
   }));
 
 export const deleteMessageService = (

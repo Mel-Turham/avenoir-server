@@ -50,6 +50,7 @@ const envSchema = z.object({
     .string()
     .default("workspace-invitation"),
   APP_URL: z.url().optional(),
+  API_URL: blankAsUndefined(z.url().optional()),
   API_DOCS_ENABLED: z.stringbool().optional(),
   CLOUDINARY_CLOUD_NAME: z.string().min(1),
   CLOUDINARY_API_KEY: z.string().min(1),
@@ -93,3 +94,10 @@ export const isDev = env.NODE_ENV === "development";
 export const isProd = env.NODE_ENV === "production";
 export const docsEnabled = env.API_DOCS_ENABLED ?? !isProd;
 export const appUrl = (env.APP_URL ?? env.CORS_ORIGINS[0] ?? "").replace(/\/$/, "");
+export const apiUrl = (
+  env.API_URL ??
+  [env.OUTLOOK_REDIRECT_URI, env.GOOGLE_CALENDAR_REDIRECT_URI]
+    .filter((u): u is string => Boolean(u))
+    .map((u) => new URL(u).origin)[0] ??
+  `http://localhost:${env.PORT}`
+).replace(/\/$/, "");

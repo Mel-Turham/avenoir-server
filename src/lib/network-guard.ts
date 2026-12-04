@@ -60,27 +60,15 @@ export const resolvePublicHost = async (host: string) => {
   return addresses;
 };
 
-type PublicFetchOptions = { timeoutMs?: number; maxBytes?: number };
+type PublicFetchOptions = { timeoutMs?: number; maxBytes?: number; accept?: string; maxRedirects?: number };
 
-export const fetchPublicText = async (
-  target: string,
-  { timeoutMs = 4_000, maxBytes = 100_000 }: PublicFetchOptions = {},
-) => {
-  const url = new URL(target);
+const assertPublicUrl = async (url: URL) => {
   if (url.protocol !== "https:" || url.port || url.username || url.password) throw new UnsafeHostError(url.host);
   await resolvePublicHost(url.hostname);
+};
 
-  const res = await fetch(url, {
-    redirect: "manual",
-    headers: { accept: "application/xml, text/xml" },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (res.status !== 200 || !res.body) {
-    await res.body?.cancel();
-    return null;
-  }
-
-  const reader = res.body.getReader();
+const readLimited = async (body: ReadableStream<Uint8Array>, maxBytes: number) => {
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -93,5 +81,35 @@ export const fetchPublicText = async (
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
+};
+
+export const fetchPublicBytes = async (
+  target: string,
+  { timeoutMs = 4_000, maxBytes = 100_000, accept = "*/*", maxRedirects = 0 }: PublicFetchOptions = {},
+) => {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let url = new URL(target);
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    await assertPublicUrl(url);
+    const res = await fetch(url, { redirect: "manual", headers: { accept }, signal });
+    const location = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && location) {
+      await res.body?.cancel();
+      url = new URL(location, url);
+      continue;
+    }
+    if (res.status !== 200 || !res.body) {
+      await res.body?.cancel();
+      return null;
+    }
+    const bytes = await readLimited(res.body, maxBytes);
+    return bytes ? { bytes, contentType: res.headers.get("content-type") ?? "", url } : null;
+  }
+  return null;
+};
+
+export const fetchPublicText = async (target: string, options: PublicFetchOptions = {}) => {
+  const result = await fetchPublicBytes(target, { accept: "application/xml, text/xml", ...options });
+  return result ? result.bytes.toString("utf8") : null;
 };

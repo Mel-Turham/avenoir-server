@@ -478,6 +478,16 @@ export const mailSummarySchema = z.object({
   flagged: z.boolean(),
   importance: mailImportance,
   webLink: z.url().nullable().describe("Ouvre le mail dans Outlook sur le web"),
+  senderLogo: z
+    .url()
+    .nullable()
+    .describe(
+      "Logo de la marque de l'expéditeur, à afficher dans un `<img>` ; `null` pour une adresse perso (Gmail, Outlook.com…). L'URL peut répondre `404` si aucun logo n'est trouvé : affichez alors les initiales.",
+    ),
+});
+
+export const mailLogoParamsSchema = z.strictObject({
+  domain: z.string().describe("Domaine de l'expéditeur, tel que donné dans `senderLogo`"),
 });
 
 export const unifiedMailSchema = mailSummarySchema.extend({

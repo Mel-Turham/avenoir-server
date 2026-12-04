@@ -10,6 +10,7 @@ import {
   integrationsRouter,
   integrationsWebhookRouter,
 } from "@/modules/integrations/integrations.routes";
+import { mailLogosRouter } from "@/modules/mail/mail.logos.routes";
 import { mailRouter } from "@/modules/mail/mail.routes";
 import { dashboardRouter } from "@/modules/dashboard/dashboard.routes";
 import { eventsRouter } from "@/modules/events/events.routes";
@@ -28,6 +29,7 @@ const router = Router();
 router.use("/health", healthRoutes);
 router.use("/auth", authRoutes);
 router.use("/integrations", integrationsWebhookRouter);
+router.use("/mail/logos", mailLogosRouter);
 
 router.use(identifyUser);
 router.use(apiLimiter);
