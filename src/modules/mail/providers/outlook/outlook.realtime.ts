@@ -3,18 +3,21 @@ import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/config/db";
 import { env } from "@/config/env";
-import { logger } from "@/lib/logger";
-import { emitToUser } from "@/lib/realtime";
 import { type MailAccount, mailAccounts } from "@/models";
+import { emitMailChanged, emitMailReceived } from "@/modules/mail/mail.events";
+import { reportOutlookFailure, resolveInboxId } from "@/modules/mail/providers/outlook/outlook.account";
 import {
   graphApi,
   OutlookApiError,
   outlookMailEnabled,
   outlookWebhookEnabled,
-} from "@/modules/integrations/outlook/outlook.client";
-import { markAccountFailed } from "@/modules/mail/mail.account";
-import { type GraphMessage, type GraphPage, SUMMARY_FIELDS, toMailSummary } from "@/modules/mail/mail.mapper";
-import { resolveInboxId } from "@/modules/mail/mail.service";
+} from "@/modules/mail/providers/outlook/outlook.client";
+import {
+  type GraphMessage,
+  type GraphPage,
+  SUMMARY_FIELDS,
+  toMailSummary,
+} from "@/modules/mail/providers/outlook/outlook.types";
 import { isOnline } from "@/socket/presence";
 import { generateToken, hashToken } from "@/utils";
 
@@ -32,23 +35,16 @@ const PAGE_SIZE = "odata.maxpagesize=50";
 const sameHash = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-const reportFailure = async (account: MailAccount, err: unknown, message: string) => {
-  if (await markAccountFailed(account, err)) return;
-  logger.warn({ err: err instanceof Error ? err.message : err, accountId: account.id }, message);
-};
-
 type Changes = { received: GraphMessage[]; changed: Set<string>; removed: Set<string> };
 
 const emitChanges = (account: MailAccount, { received, changed, removed }: Changes) => {
   for (const message of received.slice(0, MAX_RECEIVED_EVENTS)) {
     changed.delete(message.id);
-    emitToUser(account.userId, "mail:received", { message: toMailSummary(message) });
+    emitMailReceived(account, toMailSummary(message));
   }
   for (const message of received.slice(MAX_RECEIVED_EVENTS)) changed.add(message.id);
   for (const id of removed) changed.delete(id);
-  if (changed.size > 0 || removed.size > 0) {
-    emitToUser(account.userId, "mail:changed", { ids: [...changed], removed: [...removed] });
-  }
+  emitMailChanged(account, [...changed], [...removed]);
 };
 
 const toIsoSeconds = (date: Date) => date.toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -108,7 +104,7 @@ export const deleteMailSubscription = async (account: MailAccount) => {
 
 export const startMailRealtime = (account: MailAccount) => {
   ensureMailSubscription(account, { force: true }).catch((err) =>
-    reportFailure(account, err, "Abonnement Outlook impossible"),
+    reportOutlookFailure(account, err, "Abonnement Outlook impossible"),
   );
 };
 
@@ -120,6 +116,7 @@ export const renewMailSubscriptions = async () => {
     .where(
       and(
         eq(mailAccounts.status, "active"),
+        eq(mailAccounts.provider, "outlook"),
         or(
           isNull(mailAccounts.subscriptionExpiresAt),
           lt(mailAccounts.subscriptionExpiresAt, new Date(Date.now() + RENEW_BEFORE_MS)),
@@ -131,7 +128,7 @@ export const renewMailSubscriptions = async () => {
     try {
       await ensureMailSubscription(account);
     } catch (err) {
-      await reportFailure(account, err, "Renouvellement de l'abonnement Outlook échoué");
+      await reportOutlookFailure(account, err, "Renouvellement de l'abonnement Outlook échoué");
     }
   }
   return due.length;
@@ -201,7 +198,7 @@ export const handleMailNotifications = async (payload: unknown) => {
       }
       emitChanges(account, changes);
     } catch (err) {
-      await reportFailure(account, err, "Notification Outlook non traitée");
+      await reportOutlookFailure(account, err, "Notification Outlook non traitée");
     }
   }
 };
@@ -289,7 +286,7 @@ export const pollMailboxes = async () => {
     try {
       await pollAccount(account);
     } catch (err) {
-      await reportFailure(account, err, "Relève Outlook échouée");
+      await reportOutlookFailure(account, err, "Relève Outlook échouée");
     }
   }
   return accounts.length;

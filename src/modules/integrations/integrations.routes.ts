@@ -9,7 +9,6 @@ import { requireAuth } from "@/middlewares/require-auth";
 import { validate } from "@/middlewares/validate";
 import {
   disconnectGoogleController,
-  disconnectOutlookController,
   googleCallbackController,
   googleConnectController,
   integrationsStatusController,
@@ -46,4 +45,3 @@ integrationsRouter.delete(
 );
 
 integrationsRouter.post("/outlook/connect", integrationConnectLimiter, outlookConnectController);
-integrationsRouter.delete("/outlook", disconnectOutlookController);

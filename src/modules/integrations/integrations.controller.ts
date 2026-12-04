@@ -20,10 +20,9 @@ import {
 import { CallbackError } from "@/modules/integrations/oauth-state";
 import {
   completeOutlookConnectService,
-  disconnectOutlookService,
   startOutlookConnectService,
 } from "@/modules/integrations/outlook/outlook.service";
-import { handleMailNotifications } from "@/modules/mail/mail.realtime";
+import { handleMailNotifications } from "@/modules/mail/providers/outlook/outlook.realtime";
 
 export const GOOGLE_OAUTH_COOKIE = "avenoir_gcal_oauth";
 const COOKIE_PATH = "/api/v1/integrations/google";
@@ -119,22 +118,17 @@ export const outlookCallbackController = async (req: Request, res: Response) => 
   if (!code || !state) return res.redirect(settingsUrl({ outlook: "error", reason: "invalid_state" }));
 
   try {
-    await completeOutlookConnectService({
+    const { accountId } = await completeOutlookConnectService({
       code,
       state,
       binding: typeof binding === "string" ? binding : undefined,
     });
-    return res.redirect(settingsUrl({ outlook: "connected" }));
+    return res.redirect(settingsUrl({ outlook: "connected", accountId }));
   } catch (err) {
     const reason = err instanceof CallbackError ? err.reason : "failed";
     if (!(err instanceof CallbackError)) req.log.error({ err }, "Outlook callback failed");
     return res.redirect(settingsUrl({ outlook: "error", reason }));
   }
-};
-
-export const disconnectOutlookController = async (req: Request, res: Response) => {
-  await disconnectOutlookService(currentUserId(req));
-  return res.status(204).end();
 };
 
 export const outlookWebhookController = (req: Request, res: Response) => {

@@ -7,6 +7,7 @@ import { HttpError } from "@/lib/http-error";
 import { mailFilesOf, mailInputOf } from "@/middlewares/upload-mail-files";
 import { validatedQuery } from "@/middlewares/validate";
 import type {
+  AccountParams,
   AttachmentParams,
   DeleteMessageQuery,
   FoldersQuery,
@@ -19,10 +20,12 @@ import type {
   UpdateMessageInput,
 } from "@/modules/mail/mail.schema";
 import {
+  deleteAccountService,
   deleteMessageService,
   downloadAttachmentService,
   forwardMessageService,
   getMessageService,
+  listAccountsService,
   listFoldersService,
   listMessagesService,
   replyMessageService,
@@ -40,21 +43,34 @@ const contentDisposition = (name: string) => {
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 };
 
-export const listFoldersController = async (req: Request, res: Response) => {
-  return sendSuccessResponse(res, await listFoldersService(currentUserId(req), validatedQuery<FoldersQuery>(req)));
+export const listAccountsController = async (req: Request, res: Response) => {
+  return sendSuccessResponse(res, await listAccountsService(currentUserId(req)));
 };
 
-export const listMessagesController = async (req: Request, res: Response) => {
+export const deleteAccountController = async (req: Request<AccountParams>, res: Response) => {
+  await deleteAccountService(currentUserId(req), req.params.accountId);
+  return res.status(204).end();
+};
+
+export const listFoldersController = async (req: Request<AccountParams>, res: Response) => {
   return sendSuccessResponse(
     res,
-    await listMessagesService(currentUserId(req), validatedQuery<ListMessagesQuery>(req)),
+    await listFoldersService(currentUserId(req), req.params.accountId, validatedQuery<FoldersQuery>(req)),
+  );
+};
+
+export const listMessagesController = async (req: Request<AccountParams>, res: Response) => {
+  return sendSuccessResponse(
+    res,
+    await listMessagesService(currentUserId(req), req.params.accountId, validatedQuery<ListMessagesQuery>(req)),
   );
 };
 
 export const getMessageController = async (req: Request<MessageParams>, res: Response) => {
+  const { accountId, messageId } = req.params;
   return sendSuccessResponse(
     res,
-    await getMessageService(currentUserId(req), req.params.messageId, validatedQuery<MessageQuery>(req)),
+    await getMessageService(currentUserId(req), accountId, messageId, validatedQuery<MessageQuery>(req)),
   );
 };
 
@@ -62,16 +78,19 @@ export const updateMessageController = async (
   req: Request<MessageParams, unknown, UpdateMessageInput>,
   res: Response,
 ) => {
-  return sendSuccessResponse(res, await updateMessageService(currentUserId(req), req.params.messageId, req.body));
+  const { accountId, messageId } = req.params;
+  return sendSuccessResponse(res, await updateMessageService(currentUserId(req), accountId, messageId, req.body));
 };
 
 export const deleteMessageController = async (req: Request<MessageParams>, res: Response) => {
-  await deleteMessageService(currentUserId(req), req.params.messageId, validatedQuery<DeleteMessageQuery>(req));
+  const { accountId, messageId } = req.params;
+  await deleteMessageService(currentUserId(req), accountId, messageId, validatedQuery<DeleteMessageQuery>(req));
   return res.status(204).end();
 };
 
 export const downloadAttachmentController = async (req: Request<AttachmentParams>, res: Response) => {
-  const file = await downloadAttachmentService(currentUserId(req), req.params);
+  const { accountId, messageId, attachmentId } = req.params;
+  const file = await downloadAttachmentService(currentUserId(req), accountId, messageId, attachmentId);
   res.setHeader("content-type", file.contentType);
   res.setHeader("content-disposition", contentDisposition(file.name));
   res.setHeader("cache-control", "private, no-store");
@@ -83,20 +102,27 @@ export const downloadAttachmentController = async (req: Request<AttachmentParams
   }
 };
 
-export const sendMessageController = async (req: Request, res: Response) => {
+export const sendMessageController = async (req: Request<AccountParams>, res: Response) => {
   return sendSuccessResponse(
     res,
-    await sendMessageService(currentUserId(req), mailInputOf<SendMessageInput>(res), mailFilesOf(res)),
+    await sendMessageService(
+      currentUserId(req),
+      req.params.accountId,
+      mailInputOf<SendMessageInput>(res),
+      mailFilesOf(res),
+    ),
     202,
   );
 };
 
 export const replyMessageController = async (req: Request<MessageParams>, res: Response) => {
+  const { accountId, messageId } = req.params;
   return sendSuccessResponse(
     res,
     await replyMessageService(
       currentUserId(req),
-      req.params.messageId,
+      accountId,
+      messageId,
       mailInputOf<ReplyMessageInput>(res),
       mailFilesOf(res),
     ),
@@ -105,11 +131,13 @@ export const replyMessageController = async (req: Request<MessageParams>, res: R
 };
 
 export const forwardMessageController = async (req: Request<MessageParams>, res: Response) => {
+  const { accountId, messageId } = req.params;
   return sendSuccessResponse(
     res,
     await forwardMessageService(
       currentUserId(req),
-      req.params.messageId,
+      accountId,
+      messageId,
       mailInputOf<ForwardMessageInput>(res),
       mailFilesOf(res),
     ),

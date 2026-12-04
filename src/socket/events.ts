@@ -52,8 +52,8 @@ export type ServerToClientEvents = {
   "notification:updated": (payload: NotificationView) => void;
   "notification:deleted": (payload: { id: string }) => void;
   "notification:read-all": (payload: { ids: string[]; readAt: Date }) => void;
-  "mail:received": (payload: { message: MailSummary }) => void;
-  "mail:changed": (payload: { ids: string[]; removed: string[] }) => void;
+  "mail:received": (payload: { accountId: string; message: MailSummary }) => void;
+  "mail:changed": (payload: { accountId: string; ids: string[]; removed: string[] }) => void;
 };
 
 export type ServerEventName = keyof ServerToClientEvents;

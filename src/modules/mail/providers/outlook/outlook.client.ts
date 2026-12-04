@@ -145,6 +145,7 @@ const REVOKED_ERRORS = new Set(["invalid_grant", "interaction_required", "consen
 const refreshing = new Map<string, Promise<string>>();
 
 const refreshAccessToken = async (account: MailAccount) => {
+  if (!account.refreshToken) throw new OutlookAuthRevokedError();
   const { ok, status, json } = await postToken({
     grant_type: "refresh_token",
     refresh_token: openSecret(account.refreshToken),
@@ -278,4 +279,20 @@ export const uploadChunk = async (uploadUrl: string, chunk: Uint8Array, start: n
     }
     throw await toApiError(res);
   }
+};
+
+type OutlookProfile = { displayName?: string | null; mail?: string | null; userPrincipalName?: string | null };
+
+export const fetchOutlookProfile = async (accessToken: string) => {
+  const res = await fetch(graphUrl("/me", { $select: "displayName,mail,userPrincipalName" }), {
+    headers: { authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) throw await toApiError(res);
+  const profile = (await res.json()) as OutlookProfile;
+  const email = [profile.mail, profile.userPrincipalName].find((v) => typeof v === "string" && v.includes("@"));
+  return {
+    email: email?.trim().slice(0, 255) ?? null,
+    displayName: profile.displayName?.trim().slice(0, 120) || null,
+  };
 };

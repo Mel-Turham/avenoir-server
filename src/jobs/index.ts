@@ -2,7 +2,7 @@ import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
 import { runCalendarSyncs } from "@/modules/integrations/google/google.sync";
 import { purgeExpiredOauthStates } from "@/modules/integrations/oauth-state";
-import { pollMailboxes, renewMailSubscriptions } from "@/modules/mail/mail.realtime";
+import { pollMailboxes, renewMailSubscriptions } from "@/modules/mail/providers/outlook/outlook.realtime";
 import {
   purgeOldNotifications,
   runDailyDigests,

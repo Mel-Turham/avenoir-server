@@ -8,7 +8,14 @@ export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 export type OauthProvider = (typeof oauthStates.provider.enumValues)[number];
 
-export type CallbackFailure = "denied" | "expired" | "invalid_state" | "missing_scopes" | "failed";
+export type CallbackFailure =
+  | "denied"
+  | "expired"
+  | "invalid_state"
+  | "missing_scopes"
+  | "too_many_accounts"
+  | "already_connected"
+  | "failed";
 
 export class CallbackError extends Error {
   constructor(public readonly reason: CallbackFailure) {

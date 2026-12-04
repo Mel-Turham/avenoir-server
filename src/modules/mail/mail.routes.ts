@@ -4,10 +4,12 @@ import { requireAuth } from "@/middlewares/require-auth";
 import { uploadMailMessage } from "@/middlewares/upload-mail-files";
 import { validate } from "@/middlewares/validate";
 import {
+  deleteAccountController,
   deleteMessageController,
   downloadAttachmentController,
   forwardMessageController,
   getMessageController,
+  listAccountsController,
   listFoldersController,
   listMessagesController,
   replyMessageController,
@@ -15,6 +17,7 @@ import {
   updateMessageController,
 } from "@/modules/mail/mail.controller";
 import {
+  accountParamsSchema,
   attachmentParamsSchema,
   deleteMessageQuerySchema,
   foldersQuerySchema,
@@ -30,38 +33,50 @@ import {
 export const mailRouter = Router();
 mailRouter.use(requireAuth);
 
-mailRouter.get("/folders", validate({ query: foldersQuerySchema }), listFoldersController);
-mailRouter.get("/messages", validate({ query: listMessagesQuerySchema }), listMessagesController);
-mailRouter.post("/messages", mailSendLimiter, uploadMailMessage(sendMessageSchema), sendMessageController);
+const ACCOUNT = "/accounts/:accountId";
+const MESSAGE = `${ACCOUNT}/messages/:messageId`;
+
+mailRouter.get("/accounts", listAccountsController);
+mailRouter.delete(ACCOUNT, validate({ params: accountParamsSchema }), deleteAccountController);
+
 mailRouter.get(
-  "/messages/:messageId",
-  validate({ params: messageParamsSchema, query: messageQuerySchema }),
-  getMessageController,
+  `${ACCOUNT}/folders`,
+  validate({ params: accountParamsSchema, query: foldersQuerySchema }),
+  listFoldersController,
 );
-mailRouter.patch(
-  "/messages/:messageId",
-  validate({ params: messageParamsSchema, body: updateMessageSchema }),
-  updateMessageController,
+mailRouter.get(
+  `${ACCOUNT}/messages`,
+  validate({ params: accountParamsSchema, query: listMessagesQuerySchema }),
+  listMessagesController,
 );
+mailRouter.post(
+  `${ACCOUNT}/messages`,
+  mailSendLimiter,
+  validate({ params: accountParamsSchema }),
+  uploadMailMessage(sendMessageSchema),
+  sendMessageController,
+);
+mailRouter.get(MESSAGE, validate({ params: messageParamsSchema, query: messageQuerySchema }), getMessageController);
+mailRouter.patch(MESSAGE, validate({ params: messageParamsSchema, body: updateMessageSchema }), updateMessageController);
 mailRouter.delete(
-  "/messages/:messageId",
+  MESSAGE,
   validate({ params: messageParamsSchema, query: deleteMessageQuerySchema }),
   deleteMessageController,
 );
 mailRouter.get(
-  "/messages/:messageId/attachments/:attachmentId",
+  `${MESSAGE}/attachments/:attachmentId`,
   validate({ params: attachmentParamsSchema }),
   downloadAttachmentController,
 );
 mailRouter.post(
-  "/messages/:messageId/reply",
+  `${MESSAGE}/reply`,
   mailSendLimiter,
   validate({ params: messageParamsSchema }),
   uploadMailMessage(replyMessageSchema),
   replyMessageController,
 );
 mailRouter.post(
-  "/messages/:messageId/forward",
+  `${MESSAGE}/forward`,
   mailSendLimiter,
   validate({ params: messageParamsSchema }),
   uploadMailMessage(forwardMessageSchema),

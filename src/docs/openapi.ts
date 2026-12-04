@@ -24,7 +24,7 @@ import {
   memberStatsSchema,
   messageSchema,
   notificationSchema,
-  outlookIntegrationSchema,
+  mailAccountSchema,
   paginationSchema,
   receivedInvitationSchema,
   sessionSchema,
@@ -114,6 +114,7 @@ import {
   disconnectQuerySchema,
 } from "@/modules/integrations/integrations.schema";
 import {
+  accountParamsSchema as mailAccountParamsSchema,
   attachmentParamsSchema as mailAttachmentParamsSchema,
   deleteMessageQuerySchema as mailDeleteQuerySchema,
   foldersQuerySchema as mailFoldersQuerySchema,
@@ -161,7 +162,7 @@ const COMPONENTS = {
   Attachment: attachmentSchema,
   Notification: notificationSchema,
   GoogleIntegration: googleIntegrationSchema,
-  OutlookIntegration: outlookIntegrationSchema,
+  MailAccount: mailAccountSchema,
   MailSummary: mailSummarySchema,
   MailMessage: mailMessageSchema,
   MailFolder: mailFolderSchema,
@@ -1669,8 +1670,8 @@ const operations: Operation[] = [
     summary: "État des intégrations",
     auth: true,
     ok: {
-      description: "État de Google Agenda et d'Outlook",
-      schema: success({ google: ref("GoogleIntegration"), outlook: ref("OutlookIntegration") }),
+      description: "État de Google Agenda",
+      schema: success({ google: ref("GoogleIntegration") }),
     },
   },
   {
@@ -1732,23 +1733,13 @@ const operations: Operation[] = [
     tag: "Intégrations",
     summary: "Connecter Outlook (mails)",
     description:
-      "Renvoie l'URL de consentement Microsoft : redirigez le navigateur dessus (`window.location`). Comptes Microsoft 365 et Outlook.com acceptés. À la fin, Microsoft renvoie vers `/settings/integrations?outlook=connected` du front, ou `?outlook=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `failed`).",
+      "Ajoute un compte mail Microsoft (Microsoft 365 ou Outlook.com), ou reconnecte un compte déjà ajouté. Renvoie l'URL de consentement : redirigez le navigateur dessus (`window.location`). À la fin, Microsoft renvoie vers `/settings/integrations?outlook=connected&accountId=…` du front, ou `?outlook=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `too_many_accounts`, `already_connected`, `failed`). 5 comptes mail au plus par utilisateur.",
     auth: true,
     ok: {
       description: "URL de consentement",
       schema: success({ url: { type: "string", format: "uri" } }),
     },
-    errors: [503],
-  },
-  {
-    method: "delete",
-    path: "/integrations/outlook",
-    tag: "Intégrations",
-    summary: "Déconnecter Outlook",
-    description:
-      "Supprime les tokens et l'abonnement aux notifications. Microsoft ne permet pas de révoquer l'accès à distance : l'utilisateur peut retirer l'application depuis son compte Microsoft.",
-    auth: true,
-    ok: { status: 204, description: "Compte déconnecté" },
+    errors: [409, 503],
   },
   {
     method: "post",
@@ -1761,23 +1752,57 @@ const operations: Operation[] = [
   },
   {
     method: "get",
-    path: "/users/me/mail/folders",
+    path: "/users/me/mail/accounts",
+    tag: "Mails",
+    summary: "Lister les comptes mail",
+    description:
+      "Comptes connectés par l'utilisateur, du plus ancien au plus récent. `providers` indique les types de comptes que le serveur sait connecter.",
+    auth: true,
+    ok: {
+      description: "Comptes mail",
+      schema: success({
+        accounts: arrayOf("MailAccount"),
+        maxAccounts: { type: "integer" },
+        providers: {
+          type: "object",
+          additionalProperties: { type: "object", properties: { available: { type: "boolean" } } },
+        },
+      }),
+    },
+  },
+  {
+    method: "delete",
+    path: "/users/me/mail/accounts/:accountId",
+    tag: "Mails",
+    summary: "Retirer un compte mail",
+    description:
+      "Supprime les identifiants enregistrés et l'abonnement aux notifications. Les mails restent sur le serveur du fournisseur.",
+    auth: true,
+    params: mailAccountParamsSchema,
+    ok: { status: 204, description: "Compte retiré" },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/accounts/:accountId/folders",
     tag: "Mails",
     summary: "Lister les dossiers",
     description: "Dossiers de premier niveau, ou sous-dossiers de `parentId`. Les dossiers standards viennent en premier.",
     auth: true,
+    params: mailAccountParamsSchema,
     query: mailFoldersQuerySchema,
     ok: { description: "Dossiers", schema: success({ folders: arrayOf("MailFolder") }) },
     errors: [404, 409, 502, 503],
   },
   {
     method: "get",
-    path: "/users/me/mail/messages",
+    path: "/users/me/mail/accounts/:accountId/messages",
     tag: "Mails",
     summary: "Lister les mails d'un dossier",
     description:
       "Du plus récent au plus ancien. `folder` accepte un identifiant de dossier ou un nom standard (`inbox`, `drafts`, `sentitems`, `deleteditems`, `junkemail`, `archive`). Pour la page suivante, renvoyez `nextCursor` dans `cursor` (`null` à la fin). `search` cherche dans l'objet, le corps et les adresses ; il ne se combine pas avec `unread`.",
     auth: true,
+    params: mailAccountParamsSchema,
     query: mailListQuerySchema,
     ok: {
       description: "Mails",
@@ -1787,7 +1812,7 @@ const operations: Operation[] = [
   },
   {
     method: "get",
-    path: "/users/me/mail/messages/:messageId",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId",
     tag: "Mails",
     summary: "Lire un mail",
     description:
@@ -1800,7 +1825,7 @@ const operations: Operation[] = [
   },
   {
     method: "patch",
-    path: "/users/me/mail/messages/:messageId",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId",
     tag: "Mails",
     summary: "Marquer, signaler ou déplacer un mail",
     auth: true,
@@ -1811,7 +1836,7 @@ const operations: Operation[] = [
   },
   {
     method: "delete",
-    path: "/users/me/mail/messages/:messageId",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId",
     tag: "Mails",
     summary: "Supprimer un mail",
     description: "Déplace le mail dans « Éléments supprimés ». Avec `permanent=true`, il est supprimé définitivement.",
@@ -1823,7 +1848,7 @@ const operations: Operation[] = [
   },
   {
     method: "get",
-    path: "/users/me/mail/messages/:messageId/attachments/:attachmentId",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId/attachments/:attachmentId",
     tag: "Mails",
     summary: "Télécharger une pièce jointe",
     description:
@@ -1835,12 +1860,13 @@ const operations: Operation[] = [
   },
   {
     method: "post",
-    path: "/users/me/mail/messages",
+    path: "/users/me/mail/accounts/:accountId/messages",
     tag: "Mails",
     summary: "Envoyer un mail",
     description:
       "`multipart/form-data` : le champ `message` contient le JSON du mail, `files` les pièces jointes (facultatives). Le HTML envoyé est nettoyé. Le mail est enregistré dans « Éléments envoyés ».",
     auth: true,
+    params: mailAccountParamsSchema,
     upload: {
       field: "files",
       description: "Pièces jointes : 10 au plus, 25 Mo au total",
@@ -1854,7 +1880,7 @@ const operations: Operation[] = [
   },
   {
     method: "post",
-    path: "/users/me/mail/messages/:messageId/reply",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId/reply",
     tag: "Mails",
     summary: "Répondre à un mail",
     description:
@@ -1874,7 +1900,7 @@ const operations: Operation[] = [
   },
   {
     method: "post",
-    path: "/users/me/mail/messages/:messageId/forward",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId/forward",
     tag: "Mails",
     summary: "Transférer un mail",
     description: "Même format que l'envoi. Les pièces jointes d'origine sont conservées.",

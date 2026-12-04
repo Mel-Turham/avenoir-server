@@ -1,27 +1,35 @@
 import { z } from "zod";
 
 export const MAX_RECIPIENTS = 100;
+export const MAX_MAIL_ACCOUNTS = 5;
 export const MAX_BODY_LENGTH = 200_000;
 
 export const WELL_KNOWN_FOLDERS = ["inbox", "drafts", "sentitems", "deleteditems", "junkemail", "archive"] as const;
 
-const graphId = (label: string) =>
+const remoteId = (label: string) =>
   z
     .string()
     .min(1, `${label} introuvable.`)
     .max(1024, `${label} introuvable.`)
     .regex(/^[A-Za-z0-9+/=_-]+$/, `${label} introuvable.`);
 
-export const folderRefSchema = z.union([z.enum(WELL_KNOWN_FOLDERS), graphId("Dossier")]);
+export const folderRefSchema = z.union([z.enum(WELL_KNOWN_FOLDERS), remoteId("Dossier")]);
+
+const accountId = z.uuid("Compte mail introuvable.");
+
+export const accountParamsSchema = z.strictObject({ accountId });
+export type AccountParams = z.infer<typeof accountParamsSchema>;
 
 export const messageParamsSchema = z.strictObject({
-  messageId: graphId("Mail"),
+  accountId,
+  messageId: remoteId("Mail"),
 });
 export type MessageParams = z.infer<typeof messageParamsSchema>;
 
 export const attachmentParamsSchema = z.strictObject({
-  messageId: graphId("Mail"),
-  attachmentId: graphId("Pièce jointe"),
+  accountId,
+  messageId: remoteId("Mail"),
+  attachmentId: remoteId("Pièce jointe"),
 });
 export type AttachmentParams = z.infer<typeof attachmentParamsSchema>;
 

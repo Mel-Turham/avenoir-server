@@ -8,6 +8,7 @@ import {
   eventStatusEnum,
   integrationStatusEnum,
   invitationStatusEnum,
+  mailProviderEnum,
   taskColumnIconEnum,
   taskPriorityEnum,
   timeFormatEnum,
@@ -418,17 +419,17 @@ export const googleIntegrationSchema = z.object({
     .optional(),
 });
 
-export const outlookIntegrationSchema = z.object({
-  available: z.boolean().describe("L'intégration est configurée sur le serveur"),
-  connected: z.boolean(),
-  accountEmail: z.email().nullable().optional(),
-  status: z.enum(integrationStatusEnum.enumValues).optional(),
-  lastError: z.string().nullable().optional(),
+export const mailAccountSchema = z.object({
+  id: z.uuid(),
+  provider: z.enum(mailProviderEnum.enumValues).describe("`outlook` : Microsoft Graph ; `gmail` : API Gmail ; `imap` : IMAP/SMTP"),
+  email: z.email(),
+  displayName: z.string().nullable(),
+  status: z.enum(integrationStatusEnum.enumValues),
+  lastError: z.string().nullable(),
   realtime: z
-    .enum(["webhook", "polling"])
-    .optional()
-    .describe("`webhook` : instantané ; `polling` : relève toutes les minutes tant que l'utilisateur est connecté"),
-  connectedAt: dateTime.optional(),
+    .enum(["webhook", "polling", "idle"])
+    .describe("Comment les nouveaux mails arrivent : instantané (`webhook`, `idle`) ou relève chaque minute (`polling`)"),
+  connectedAt: dateTime,
 });
 
 const mailAddressSchema = z.object({

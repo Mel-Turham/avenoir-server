@@ -1,40 +1,48 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/config/db";
+import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { sealSecret } from "@/lib/secret-box";
 import { mailAccounts } from "@/models";
 import { CallbackError, consumeOauthState, createOauthState } from "@/modules/integrations/oauth-state";
+import { countMailAccounts } from "@/modules/mail/mail.account";
+import { MAX_MAIL_ACCOUNTS } from "@/modules/mail/mail.schema";
 import {
   buildOutlookAuthUrl,
   exchangeOutlookCode,
+  fetchOutlookProfile,
   OutlookApiError,
   outlookMailEnabled,
-  outlookWebhookEnabled,
-} from "@/modules/integrations/outlook/outlook.client";
-import { assertOutlookEnabled, findMailAccount } from "@/modules/mail/mail.account";
-import { deleteMailSubscription, startMailRealtime } from "@/modules/mail/mail.realtime";
+} from "@/modules/mail/providers/outlook/outlook.client";
+import { startMailRealtime } from "@/modules/mail/providers/outlook/outlook.realtime";
 
-export const outlookStatusService = async (userId: string) => {
-  const account = await findMailAccount(userId);
-  return {
-    available: outlookMailEnabled,
-    connected: Boolean(account),
-    ...(account
-      ? {
-          accountEmail: account.accountEmail,
-          status: account.status,
-          lastError: account.lastError,
-          realtime: outlookWebhookEnabled ? ("webhook" as const) : ("polling" as const),
-          connectedAt: account.createdAt,
-        }
-      : {}),
-  };
+const TOO_MANY_ACCOUNTS = `Vous avez déjà ${MAX_MAIL_ACCOUNTS} comptes mail connectés. Retirez-en un pour en ajouter un autre.`;
+
+const assertOutlookEnabled = () => {
+  if (!outlookMailEnabled) {
+    throw new HttpError(503, "L'intégration Outlook n'est pas configurée sur le serveur.");
+  }
 };
 
 export const startOutlookConnectService = async (userId: string) => {
   assertOutlookEnabled();
+  if ((await countMailAccounts(userId)) >= MAX_MAIL_ACCOUNTS) throw new HttpError(409, TOO_MANY_ACCOUNTS);
   const { state, binding, codeChallenge, ttlMs } = await createOauthState(userId, "outlook");
   return { url: buildOutlookAuthUrl(state, codeChallenge), binding, ttlMs };
+};
+
+const exchange = async (code: string, codeVerifier: string) => {
+  try {
+    const grant = await exchangeOutlookCode(code, codeVerifier);
+    const profile = await fetchOutlookProfile(grant.accessToken);
+    const email = profile.email ?? grant.accountEmail;
+    if (!email) throw new OutlookApiError(400, "Adresse mail Microsoft introuvable");
+    return { ...grant, email, displayName: profile.displayName };
+  } catch (err) {
+    if (err instanceof OutlookApiError && err.code === "missing_scopes") throw new CallbackError("missing_scopes");
+    logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Outlook échouée");
+    throw new CallbackError("failed");
+  }
 };
 
 export const completeOutlookConnectService = async (input: {
@@ -43,20 +51,12 @@ export const completeOutlookConnectService = async (input: {
   binding: string | undefined;
 }) => {
   assertOutlookEnabled();
-  const stored = await consumeOauthState({ ...input, provider: "outlook" });
-
-  let grant: Awaited<ReturnType<typeof exchangeOutlookCode>>;
-  try {
-    grant = await exchangeOutlookCode(input.code, stored.codeVerifier);
-  } catch (err) {
-    if (err instanceof OutlookApiError && err.code === "missing_scopes") throw new CallbackError("missing_scopes");
-    logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Outlook échouée");
-    throw new CallbackError("failed");
-  }
+  const { userId, codeVerifier } = await consumeOauthState({ ...input, provider: "outlook" });
+  const grant = await exchange(input.code, codeVerifier);
 
   const values = {
-    accountId: grant.accountId,
-    accountEmail: grant.accountEmail,
+    email: grant.email,
+    displayName: grant.displayName,
     refreshToken: sealSecret(grant.refreshToken),
     accessToken: sealSecret(grant.accessToken),
     accessTokenExpiresAt: grant.expiresAt,
@@ -65,28 +65,41 @@ export const completeOutlookConnectService = async (input: {
     lastError: null,
   };
 
-  const existing = await findMailAccount(stored.userId);
-  if (existing && existing.accountId !== grant.accountId) {
-    if (existing.status === "active") await deleteMailSubscription(existing);
-    await db.delete(mailAccounts).where(eq(mailAccounts.id, existing.id));
+  const existing = await db.query.mailAccounts.findFirst({
+    where: and(
+      eq(mailAccounts.userId, userId),
+      eq(mailAccounts.provider, "outlook"),
+      eq(mailAccounts.accountId, grant.accountId),
+    ),
+  });
+
+  if (!existing) {
+    if ((await countMailAccounts(userId)) >= MAX_MAIL_ACCOUNTS) throw new CallbackError("too_many_accounts");
+    const duplicate = await db.query.mailAccounts.findFirst({
+      where: and(eq(mailAccounts.userId, userId), sql`lower(${mailAccounts.email}) = lower(${grant.email})`),
+      columns: { id: true },
+    });
+    if (duplicate) throw new CallbackError("already_connected");
+  } else {
+    const clash = await db.query.mailAccounts.findFirst({
+      where: and(
+        eq(mailAccounts.userId, userId),
+        ne(mailAccounts.id, existing.id),
+        sql`lower(${mailAccounts.email}) = lower(${grant.email})`,
+      ),
+      columns: { id: true },
+    });
+    if (clash) throw new CallbackError("already_connected");
   }
 
-  const [account] =
-    existing && existing.accountId === grant.accountId
-      ? await db.update(mailAccounts).set(values).where(eq(mailAccounts.id, existing.id)).returning()
-      : await db
-          .insert(mailAccounts)
-          .values({ userId: stored.userId, provider: "outlook", ...values })
-          .returning();
+  const [account] = existing
+    ? await db.update(mailAccounts).set(values).where(eq(mailAccounts.id, existing.id)).returning()
+    : await db
+        .insert(mailAccounts)
+        .values({ userId, provider: "outlook", accountId: grant.accountId, ...values })
+        .returning();
   if (!account) throw new CallbackError("failed");
 
   startMailRealtime(account);
-  return { userId: stored.userId };
-};
-
-export const disconnectOutlookService = async (userId: string) => {
-  const account = await findMailAccount(userId);
-  if (!account) return;
-  if (account.status === "active") await deleteMailSubscription(account);
-  await db.delete(mailAccounts).where(eq(mailAccounts.id, account.id));
+  return { userId, accountId: account.id };
 };
