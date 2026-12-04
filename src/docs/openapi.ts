@@ -18,6 +18,7 @@ import {
   mailDiscoverySchema,
   mailFolderSchema,
   mailMessageSchema,
+  mailLogoParamsSchema,
   mailSummarySchema,
   unifiedMailSchema,
   invitationSchema,
@@ -1855,6 +1856,17 @@ const operations: Operation[] = [
         },
       }),
     },
+  },
+  {
+    method: "get",
+    path: "/mail/logos/:domain",
+    tag: "Mails",
+    summary: "Logo d'un expéditeur",
+    description:
+      "Route publique, utilisée par les URL `senderLogo` des mails : à mettre directement dans un `<img>`. Renvoie le logo officiel de la marque (BIMI, celui qu'affiche Gmail) ou, à défaut, l'icône de son site, en PNG, JPEG, GIF, WebP, ICO ou SVG. Seuls les domaines déjà vus dans les mails d'un utilisateur sont servis. `404` sans logo trouvé : affichez les initiales de l'expéditeur. Le premier appel pour un domaine peut prendre quelques secondes, les suivants sortent du cache.",
+    params: mailLogoParamsSchema,
+    ok: { description: "Image du logo" },
+    errors: [404, 429],
   },
   {
     method: "get",

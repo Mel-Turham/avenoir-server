@@ -76,6 +76,8 @@ Chaque type de compte est un adaptateur qui implémente `MailProvider` (`src/mod
 
 `GET /users/me/mail/inbox` fusionne les boîtes de réception de tous les comptes.
 
+Chaque mail porte `senderLogo`, l'URL du logo de la marque de l'expéditeur, servie par `GET /mail/logos/:domain` (route publique, pour un `<img>`). Le serveur prend le logo BIMI de la marque, celui qu'affiche Gmail, sinon l'icône de son site, et le garde en mémoire 7 jours. Les adresses perso (Gmail, Outlook.com…) n'ont pas de logo. Renseignez `API_URL` (URL publique de l'API) pour que ces URL soient absolues.
+
 ### Gmail par OAuth
 
 Avec `GMAIL_OAUTH_ENABLED=true`, un compte Gmail ou Google Workspace se connecte avec Google, sans mot de passe d'application : le client OAuth et la redirect URI de Google Agenda sont réutilisés, et les mails passent par IMAP et SMTP avec un jeton (XOAUTH2), comme dans Thunderbird. Le scope `https://mail.google.com/` est *restreint* : ajoutez-le à l'écran de consentement de la Google Cloud Console ; tant que l'app n'est pas validée par Google (audit de sécurité), seuls les comptes testeurs peuvent se connecter. Sans cette variable, la détection propose l'IMAP avec mot de passe d'application.

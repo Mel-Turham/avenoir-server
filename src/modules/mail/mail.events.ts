@@ -1,9 +1,10 @@
 import { emitToUser } from "@/lib/realtime";
 import type { MailAccount } from "@/models";
+import { withSenderLogo } from "@/modules/mail/mail.logos";
 import type { MailSummary } from "@/modules/mail/mail.mapper";
 
 export const emitMailReceived = (account: MailAccount, message: MailSummary) => {
-  emitToUser(account.userId, "mail:received", { accountId: account.id, message });
+  emitToUser(account.userId, "mail:received", { accountId: account.id, message: withSenderLogo(message) });
 };
 
 export const emitMailChanged = (account: MailAccount, ids: string[], removed: string[]) => {
