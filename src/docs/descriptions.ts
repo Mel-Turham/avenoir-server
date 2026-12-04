@@ -259,6 +259,21 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "La synchronisation tourne en arrière-plan : import depuis Google toutes les 5 minutes (ou tout de suite avec `POST /integrations/google/sync`), export vers Google quelques secondes après chaque modification d'un événement. À la fin de chaque import, le serveur émet l'événement Socket.IO `calendar:synced` (`{ workspaceId, syncedAt }`) : rechargez alors les événements de cet espace. Les événements importés sont en lecture seule dans Avenoir, ils se modifient dans Google.",
     "",
     "Si Google refuse l'accès (mot de passe changé, accès retiré), `status` passe à `revoked` : il faut reconnecter le compte. En cas d'erreur temporaire, `status` vaut `error` et `lastError` donne la raison.",
+    "",
+    "**Outlook (mails)** : `POST /integrations/outlook/connect` relie un compte Microsoft (Microsoft 365 ou Outlook.com) à l'utilisateur. La boîte mail s'utilise ensuite avec les routes `/users/me/mail`. `POST /integrations/outlook/webhook` est appelée par Microsoft Graph, pas par le front.",
+  ),
+  Mails: md(
+    "La boîte mail Outlook de l'utilisateur, affichée dans son espace personnel. Il faut d'abord connecter le compte (`POST /integrations/outlook/connect`).",
+    "",
+    "Les mails ne sont pas copiés dans Avenoir : chaque appel interroge Microsoft Graph. Les identifiants de mails et de dossiers sont ceux d'Outlook.",
+    "",
+    "**Lecture** : le corps HTML est nettoyé côté serveur (scripts, formulaires et styles dangereux retirés) et les images distantes sont bloquées par défaut contre le pistage (`images=true` pour les afficher). Affichez-le dans une iframe `sandbox`. Les pièces jointes se téléchargent avec l'access token, puis s'enregistrent comme fichier.",
+    "",
+    "**Envoi** : `multipart/form-data` avec un champ `message` (JSON) et des fichiers dans `files` (10 au plus, 25 Mo au total). 30 envois par 10 minutes.",
+    "",
+    "**Temps réel** : le serveur émet `mail:received` (`{ message }`, un nouveau mail dans la boîte de réception) et `mail:changed` (`{ ids, removed }`, mails modifiés ou supprimés : rechargez la liste).",
+    "",
+    "Si Microsoft refuse l'accès, les routes répondent `409` et `status` passe à `revoked` dans `GET /integrations` : il faut reconnecter le compte.",
   ),
 };
 
@@ -318,6 +333,11 @@ export const SCHEMA_DESCRIPTIONS: Record<string, string> = {
   Attachment: "Pièce jointe d'un message : image, fichier, audio ou lien. Les champs absents ne s'appliquent pas au type.",
   Notification: "Notification de l'utilisateur connecté. `readAt` et `archivedAt` sont `null` tant qu'elle n'est ni lue ni archivée.",
   GoogleIntegration: "État de la connexion à Google Agenda. Les champs autres que `available` et `connected` ne sont présents que si le compte est connecté.",
+  OutlookIntegration: "État de la connexion à la boîte mail Outlook. Les champs autres que `available` et `connected` ne sont présents que si le compte est connecté.",
+  MailSummary: "Aperçu d'un mail, tel qu'il apparaît dans une liste.",
+  MailMessage: "Mail complet : destinataires, corps HTML nettoyé et pièces jointes.",
+  MailFolder: "Dossier de la boîte mail. `role` identifie les dossiers standards (réception, envoyés…).",
+  MailAttachment: "Pièce jointe d'un mail. Les images intégrées au corps n'apparaissent pas ici : elles sont déjà dans le HTML.",
   Pagination: "Position dans une liste paginée.",
   Error: "Réponse d'erreur commune à toutes les routes.",
 };

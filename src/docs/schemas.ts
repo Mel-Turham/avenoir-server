@@ -417,3 +417,75 @@ export const googleIntegrationSchema = z.object({
     )
     .optional(),
 });
+
+export const outlookIntegrationSchema = z.object({
+  available: z.boolean().describe("L'intégration est configurée sur le serveur"),
+  connected: z.boolean(),
+  accountEmail: z.email().nullable().optional(),
+  status: z.enum(integrationStatusEnum.enumValues).optional(),
+  lastError: z.string().nullable().optional(),
+  realtime: z
+    .enum(["webhook", "polling"])
+    .optional()
+    .describe("`webhook` : instantané ; `polling` : relève toutes les minutes tant que l'utilisateur est connecté"),
+  connectedAt: dateTime.optional(),
+});
+
+const mailAddressSchema = z.object({
+  name: z.string().nullable(),
+  email: z.email(),
+});
+
+const mailImportance = z.enum(["low", "normal", "high"]);
+
+export const mailSummarySchema = z.object({
+  id: z.string().describe("Identifiant Outlook immuable du mail"),
+  conversationId: z.string().nullable(),
+  folderId: z.string().nullable(),
+  subject: z.string(),
+  preview: z.string().describe("Début du texte, sans mise en forme"),
+  from: mailAddressSchema.nullable(),
+  to: z.array(mailAddressSchema),
+  receivedAt: dateTime.nullable(),
+  sentAt: dateTime.nullable(),
+  isRead: z.boolean(),
+  isDraft: z.boolean(),
+  hasAttachments: z.boolean(),
+  flagged: z.boolean(),
+  importance: mailImportance,
+  webLink: z.url().nullable().describe("Ouvre le mail dans Outlook sur le web"),
+});
+
+export const mailAttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  contentType: z.string(),
+  size: z.int(),
+  isInline: z.boolean(),
+  kind: z
+    .enum(["file", "item", "reference"])
+    .describe("`file` : fichier ; `item` : mail joint (téléchargé en .eml) ; `reference` : lien OneDrive, non téléchargeable"),
+});
+
+export const mailMessageSchema = mailSummarySchema.extend({
+  cc: z.array(mailAddressSchema),
+  bcc: z.array(mailAddressSchema),
+  replyTo: z.array(mailAddressSchema),
+  body: z.object({
+    html: z.string().describe("HTML nettoyé côté serveur, à afficher dans une iframe `sandbox`"),
+    remoteImagesBlocked: z
+      .boolean()
+      .describe("Des images distantes ont été retirées ; rechargez avec `images=true` pour les afficher"),
+  }),
+  attachments: z.array(mailAttachmentSchema),
+});
+
+export const mailFolderSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: z.enum(["inbox", "drafts", "sent", "deleted", "junk", "archive"]).nullable(),
+  parentId: z.string().nullable(),
+  childCount: z.int(),
+  unreadCount: z.int(),
+  totalCount: z.int(),
+});

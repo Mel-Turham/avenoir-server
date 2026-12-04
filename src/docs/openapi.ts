@@ -14,12 +14,17 @@ import {
   errorSchema,
   eventSchema,
   googleIntegrationSchema,
+  mailAttachmentSchema,
+  mailFolderSchema,
+  mailMessageSchema,
+  mailSummarySchema,
   invitationSchema,
   memberSchema,
   membershipSchema,
   memberStatsSchema,
   messageSchema,
   notificationSchema,
+  outlookIntegrationSchema,
   paginationSchema,
   receivedInvitationSchema,
   sessionSchema,
@@ -108,6 +113,18 @@ import {
   calendarSelectionSchema,
   disconnectQuerySchema,
 } from "@/modules/integrations/integrations.schema";
+import {
+  attachmentParamsSchema as mailAttachmentParamsSchema,
+  deleteMessageQuerySchema as mailDeleteQuerySchema,
+  foldersQuerySchema as mailFoldersQuerySchema,
+  forwardMessageSchema as mailForwardSchema,
+  listMessagesQuerySchema as mailListQuerySchema,
+  messageParamsSchema as mailParamsSchema,
+  messageQuerySchema as mailMessageQuerySchema,
+  replyMessageSchema as mailReplySchema,
+  sendMessageSchema as mailSendSchema,
+  updateMessageSchema as mailUpdateSchema,
+} from "@/modules/mail/mail.schema";
 import { REFRESH_COOKIE } from "@/utils/cookies";
 
 type JsonSchema = Record<string, unknown>;
@@ -144,6 +161,11 @@ const COMPONENTS = {
   Attachment: attachmentSchema,
   Notification: notificationSchema,
   GoogleIntegration: googleIntegrationSchema,
+  OutlookIntegration: outlookIntegrationSchema,
+  MailSummary: mailSummarySchema,
+  MailMessage: mailMessageSchema,
+  MailFolder: mailFolderSchema,
+  MailAttachment: mailAttachmentSchema,
   Pagination: paginationSchema,
   Error: errorSchema,
 } as const;
@@ -174,7 +196,7 @@ const ERRORS: Record<number, string> = {
   413: "Fichier trop volumineux",
   422: "Données invalides, détail par champ dans `errors`",
   429: "Trop de requêtes",
-  502: "Échec de l'envoi vers Cloudinary",
+  502: "Échec du service externe (Cloudinary, Microsoft Graph)",
   503: "Service non configuré sur le serveur",
 };
 
@@ -193,6 +215,7 @@ type Operation = {
     field: string;
     description: string;
     extra?: Record<string, JsonSchema>;
+    required?: string[];
   };
   ok: { status?: number; description: string; schema?: JsonSchema };
   errors?: number[];
@@ -228,7 +251,7 @@ const requestBody = (op: Operation) => {
               },
               ...op.upload.extra,
             },
-            required: [op.upload.field],
+            required: op.upload.required ?? [op.upload.field],
           },
         },
       },
@@ -1646,8 +1669,8 @@ const operations: Operation[] = [
     summary: "État des intégrations",
     auth: true,
     ok: {
-      description: "État de Google Agenda",
-      schema: success({ google: ref("GoogleIntegration") }),
+      description: "État de Google Agenda et d'Outlook",
+      schema: success({ google: ref("GoogleIntegration"), outlook: ref("OutlookIntegration") }),
     },
   },
   {
@@ -1702,6 +1725,171 @@ const operations: Operation[] = [
     auth: true,
     query: disconnectQuerySchema,
     ok: { status: 204, description: "Intégration supprimée" },
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/connect",
+    tag: "Intégrations",
+    summary: "Connecter Outlook (mails)",
+    description:
+      "Renvoie l'URL de consentement Microsoft : redirigez le navigateur dessus (`window.location`). Comptes Microsoft 365 et Outlook.com acceptés. À la fin, Microsoft renvoie vers `/settings/integrations?outlook=connected` du front, ou `?outlook=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `failed`).",
+    auth: true,
+    ok: {
+      description: "URL de consentement",
+      schema: success({ url: { type: "string", format: "uri" } }),
+    },
+    errors: [503],
+  },
+  {
+    method: "delete",
+    path: "/integrations/outlook",
+    tag: "Intégrations",
+    summary: "Déconnecter Outlook",
+    description:
+      "Supprime les tokens et l'abonnement aux notifications. Microsoft ne permet pas de révoquer l'accès à distance : l'utilisateur peut retirer l'application depuis son compte Microsoft.",
+    auth: true,
+    ok: { status: 204, description: "Compte déconnecté" },
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/webhook",
+    tag: "Intégrations",
+    summary: "Notifications Microsoft Graph",
+    description:
+      "Appelée par Microsoft Graph, pas par le front. Avec `?validationToken=…`, renvoie le token en `text/plain` (validation de l'abonnement). Sinon, accepte les notifications de changement et répond `202` tout de suite.",
+    ok: { status: 202, description: "Notifications acceptées" },
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/folders",
+    tag: "Mails",
+    summary: "Lister les dossiers",
+    description: "Dossiers de premier niveau, ou sous-dossiers de `parentId`. Les dossiers standards viennent en premier.",
+    auth: true,
+    query: mailFoldersQuerySchema,
+    ok: { description: "Dossiers", schema: success({ folders: arrayOf("MailFolder") }) },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/messages",
+    tag: "Mails",
+    summary: "Lister les mails d'un dossier",
+    description:
+      "Du plus récent au plus ancien. `folder` accepte un identifiant de dossier ou un nom standard (`inbox`, `drafts`, `sentitems`, `deleteditems`, `junkemail`, `archive`). Pour la page suivante, renvoyez `nextCursor` dans `cursor` (`null` à la fin). `search` cherche dans l'objet, le corps et les adresses ; il ne se combine pas avec `unread`.",
+    auth: true,
+    query: mailListQuerySchema,
+    ok: {
+      description: "Mails",
+      schema: success({ messages: arrayOf("MailSummary"), nextCursor: { type: ["string", "null"] } }),
+    },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/messages/:messageId",
+    tag: "Mails",
+    summary: "Lire un mail",
+    description:
+      "Le corps est du HTML nettoyé, avec les images intégrées déjà incluses. Les images distantes sont retirées sauf avec `images=true`. Lire un mail ne le marque pas comme lu : utilisez `PATCH`.",
+    auth: true,
+    params: mailParamsSchema,
+    query: mailMessageQuerySchema,
+    ok: { description: "Mail complet", schema: success({ message: ref("MailMessage") }) },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "patch",
+    path: "/users/me/mail/messages/:messageId",
+    tag: "Mails",
+    summary: "Marquer, signaler ou déplacer un mail",
+    auth: true,
+    params: mailParamsSchema,
+    body: mailUpdateSchema,
+    ok: { description: "Mail mis à jour", schema: success({ message: ref("MailSummary") }) },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "delete",
+    path: "/users/me/mail/messages/:messageId",
+    tag: "Mails",
+    summary: "Supprimer un mail",
+    description: "Déplace le mail dans « Éléments supprimés ». Avec `permanent=true`, il est supprimé définitivement.",
+    auth: true,
+    params: mailParamsSchema,
+    query: mailDeleteQuerySchema,
+    ok: { status: 204, description: "Mail supprimé" },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/messages/:messageId/attachments/:attachmentId",
+    tag: "Mails",
+    summary: "Télécharger une pièce jointe",
+    description:
+      "Renvoie le fichier brut avec `Content-Disposition: attachment`. Un mail joint est renvoyé au format `.eml`. Les liens OneDrive (`kind: reference`) ne se téléchargent pas.",
+    auth: true,
+    params: mailAttachmentParamsSchema,
+    ok: { description: "Contenu du fichier" },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/messages",
+    tag: "Mails",
+    summary: "Envoyer un mail",
+    description:
+      "`multipart/form-data` : le champ `message` contient le JSON du mail, `files` les pièces jointes (facultatives). Le HTML envoyé est nettoyé. Le mail est enregistré dans « Éléments envoyés ».",
+    auth: true,
+    upload: {
+      field: "files",
+      description: "Pièces jointes : 10 au plus, 25 Mo au total",
+      required: ["message"],
+      extra: {
+        message: { type: "string", contentMediaType: "application/json", contentSchema: toJson(mailSendSchema, "input") },
+      },
+    },
+    ok: { status: 202, description: "Mail envoyé", schema: success({ sent: { const: true } }) },
+    errors: [404, 409, 413, 502, 503],
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/messages/:messageId/reply",
+    tag: "Mails",
+    summary: "Répondre à un mail",
+    description:
+      "Même format que l'envoi. Le texte est ajouté au-dessus du message cité. `replyAll: true` répond à tous les destinataires.",
+    auth: true,
+    params: mailParamsSchema,
+    upload: {
+      field: "files",
+      description: "Pièces jointes : 10 au plus, 25 Mo au total",
+      required: ["message"],
+      extra: {
+        message: { type: "string", contentMediaType: "application/json", contentSchema: toJson(mailReplySchema, "input") },
+      },
+    },
+    ok: { status: 202, description: "Réponse envoyée", schema: success({ sent: { const: true } }) },
+    errors: [404, 409, 413, 502, 503],
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/messages/:messageId/forward",
+    tag: "Mails",
+    summary: "Transférer un mail",
+    description: "Même format que l'envoi. Les pièces jointes d'origine sont conservées.",
+    auth: true,
+    params: mailParamsSchema,
+    upload: {
+      field: "files",
+      description: "Pièces jointes : 10 au plus, 25 Mo au total",
+      required: ["message"],
+      extra: {
+        message: { type: "string", contentMediaType: "application/json", contentSchema: toJson(mailForwardSchema, "input") },
+      },
+    },
+    ok: { status: 202, description: "Mail transféré", schema: success({ sent: { const: true } }) },
+    errors: [404, 409, 413, 502, 503],
   },
 ];
 
