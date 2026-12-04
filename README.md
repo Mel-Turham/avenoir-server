@@ -59,7 +59,7 @@ Préfixe : `/api/v1`. Le détail de chaque route est dans `/api/docs`.
 | Équipe et dashboard  | `/workspaces/:id/team-stats`, `/dashboard`, `/category-stats`                              |
 | Messagerie           | `/workspaces/:id/conversations` (messages, pièces jointes, membres, épinglage)             |
 | Notifications        | `/users/me/notifications`, `/users/me/push`                                                |
-| Mails (Outlook)      | `/users/me/mail/folders`, `/users/me/mail/messages` (lecture, envoi, réponse, transfert, pièces jointes) |
+| Mails                | `/users/me/mail/accounts`, `/users/me/mail/accounts/:id/folders`, `/users/me/mail/accounts/:id/messages` (lecture, envoi, réponse, transfert, pièces jointes) |
 | Intégrations         | `/integrations`, `/integrations/google/*`, `/integrations/outlook/*`                       |
 
 ## Sessions
@@ -68,9 +68,13 @@ Chaque connexion ouvre une session (refresh token en cookie `httpOnly`, access t
 
 La liste des sessions révoquées avant l'expiration de leur access token est gardée en mémoire : en déploiement sur plusieurs instances, il faudra la partager (Redis, par exemple), comme l'adaptateur Socket.IO.
 
-## Mails Outlook
+## Mails
 
-L'utilisateur connecte son compte Microsoft (Microsoft 365 ou Outlook.com) depuis les paramètres, puis lit, envoie, répond et transfère ses mails dans son espace personnel. Les mails ne sont pas stockés : chaque appel passe par Microsoft Graph. Seuls les tokens (chiffrés avec `INTEGRATIONS_ENCRYPTION_KEY`) et l'état du temps réel sont en base (`mail_accounts`).
+Un client mail dans l'espace personnel, à la manière de Thunderbird : l'utilisateur connecte jusqu'à 5 comptes et lit, envoie, répond et transfère ses mails depuis Avenoir. Les mails ne sont pas stockés : chaque appel passe par le fournisseur. Seuls les identifiants (chiffrés avec `INTEGRATIONS_ENCRYPTION_KEY`) et l'état du temps réel sont en base (`mail_accounts`).
+
+Chaque type de compte est un adaptateur qui implémente `MailProvider` (`src/modules/mail/providers/`) : les routes, la validation, le nettoyage du HTML et les événements temps réel sont communs. Aujourd'hui : Outlook (Microsoft Graph). À venir : IMAP/SMTP pour les adresses pro et les autres fournisseurs, puis l'API Gmail.
+
+### Outlook
 
 Configuration :
 
