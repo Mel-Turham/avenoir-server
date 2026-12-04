@@ -15,6 +15,7 @@ import {
 import { syncIntegration } from "@/modules/integrations/google/google.sync";
 import type { CalendarSelectionInput } from "@/modules/integrations/integrations.schema";
 import { CallbackError, consumeOauthState, createOauthState } from "@/modules/integrations/oauth-state";
+import { outlookStatusService } from "@/modules/integrations/outlook/outlook.service";
 
 const NOT_CONNECTED = "Google Calendar n'est pas connecté.";
 
@@ -65,6 +66,7 @@ export const integrationsStatusService = async (userId: string) => {
           }
         : {}),
     },
+    outlook: await outlookStatusService(userId),
   };
 };
 

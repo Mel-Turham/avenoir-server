@@ -2,6 +2,7 @@ import type { Server, Socket } from "socket.io";
 import type { ErrorDetail } from "@/lib/http-error";
 import type { Conversation } from "@/models";
 import type { ConversationPayload, MessagePayload } from "@/modules/chat/chat.mapper";
+import type { MailSummary } from "@/modules/mail/mail.mapper";
 import type { NotificationView } from "@/modules/notifications/notifications.mapper";
 
 export type AckResponse =
@@ -51,6 +52,8 @@ export type ServerToClientEvents = {
   "notification:updated": (payload: NotificationView) => void;
   "notification:deleted": (payload: { id: string }) => void;
   "notification:read-all": (payload: { ids: string[]; readAt: Date }) => void;
+  "mail:received": (payload: { message: MailSummary }) => void;
+  "mail:changed": (payload: { ids: string[]; removed: string[] }) => void;
 };
 
 export type ServerEventName = keyof ServerToClientEvents;

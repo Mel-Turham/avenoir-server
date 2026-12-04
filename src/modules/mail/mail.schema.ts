@@ -1,0 +1,130 @@
+import { z } from "zod";
+
+export const MAX_RECIPIENTS = 100;
+export const MAX_BODY_LENGTH = 200_000;
+
+export const WELL_KNOWN_FOLDERS = ["inbox", "drafts", "sentitems", "deleteditems", "junkemail", "archive"] as const;
+
+const graphId = (label: string) =>
+  z
+    .string()
+    .min(1, `${label} introuvable.`)
+    .max(1024, `${label} introuvable.`)
+    .regex(/^[A-Za-z0-9+/=_-]+$/, `${label} introuvable.`);
+
+export const folderRefSchema = z.union([z.enum(WELL_KNOWN_FOLDERS), graphId("Dossier")]);
+
+export const messageParamsSchema = z.strictObject({
+  messageId: graphId("Mail"),
+});
+export type MessageParams = z.infer<typeof messageParamsSchema>;
+
+export const attachmentParamsSchema = z.strictObject({
+  messageId: graphId("Mail"),
+  attachmentId: graphId("Pièce jointe"),
+});
+export type AttachmentParams = z.infer<typeof attachmentParamsSchema>;
+
+export const foldersQuerySchema = z.strictObject({
+  parentId: folderRefSchema.optional(),
+});
+export type FoldersQuery = z.infer<typeof foldersQuerySchema>;
+
+export const listMessagesQuerySchema = z
+  .strictObject({
+    folder: folderRefSchema.default("inbox"),
+    search: z.string().trim().min(1).max(200).optional(),
+    unread: z.stringbool().optional(),
+    limit: z.coerce.number().int().min(1).max(50).default(25),
+    cursor: z.string().max(4096).optional(),
+  })
+  .refine((q) => !(q.search && q.unread), {
+    message: "La recherche ne peut pas être combinée au filtre « non lus ».",
+    path: ["unread"],
+  });
+export type ListMessagesQuery = z.infer<typeof listMessagesQuerySchema>;
+
+export const messageQuerySchema = z.strictObject({
+  images: z.stringbool().default(false),
+});
+export type MessageQuery = z.infer<typeof messageQuerySchema>;
+
+export const updateMessageSchema = z
+  .strictObject({
+    isRead: z.boolean().optional(),
+    flagged: z.boolean().optional(),
+    folderId: folderRefSchema.optional(),
+  })
+  .refine((b) => b.isRead !== undefined || b.flagged !== undefined || b.folderId !== undefined, {
+    message: "Aucune modification demandée.",
+  });
+export type UpdateMessageInput = z.infer<typeof updateMessageSchema>;
+
+export const deleteMessageQuerySchema = z.strictObject({
+  permanent: z.stringbool().default(false),
+});
+export type DeleteMessageQuery = z.infer<typeof deleteMessageQuerySchema>;
+
+const recipientSchema = z.strictObject({
+  email: z.email("Adresse email invalide.").max(254),
+  name: z.string().trim().max(120).optional(),
+});
+export type RecipientInput = z.infer<typeof recipientSchema>;
+
+const recipients = z.array(recipientSchema).max(MAX_RECIPIENTS, `${MAX_RECIPIENTS} destinataires maximum.`);
+
+const bodyFields = {
+  body: z.string().max(MAX_BODY_LENGTH, "Le message est trop long.").default(""),
+  bodyType: z.enum(["html", "text"]).default("html"),
+};
+
+const totalRecipients = (input: { to?: RecipientInput[]; cc?: RecipientInput[]; bcc?: RecipientInput[] }) =>
+  (input.to?.length ?? 0) + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0);
+
+export const sendMessageSchema = z
+  .strictObject({
+    to: recipients.default([]),
+    cc: recipients.default([]),
+    bcc: recipients.default([]),
+    subject: z.string().trim().max(255, "Objet trop long.").default(""),
+    importance: z.enum(["low", "normal", "high"]).default("normal"),
+    ...bodyFields,
+  })
+  .refine((m) => totalRecipients(m) > 0, { message: "Ajoutez au moins un destinataire.", path: ["to"] })
+  .refine((m) => totalRecipients(m) <= MAX_RECIPIENTS, {
+    message: `${MAX_RECIPIENTS} destinataires maximum.`,
+    path: ["to"],
+  });
+export type SendMessageInput = z.infer<typeof sendMessageSchema>;
+
+export const replyMessageSchema = z
+  .strictObject({
+    replyAll: z.boolean().default(false),
+    cc: recipients.default([]),
+    bcc: recipients.default([]),
+    ...bodyFields,
+  })
+  .refine((m) => totalRecipients(m) <= MAX_RECIPIENTS, {
+    message: `${MAX_RECIPIENTS} destinataires maximum.`,
+    path: ["cc"],
+  });
+export type ReplyMessageInput = z.infer<typeof replyMessageSchema>;
+
+export const forwardMessageSchema = z
+  .strictObject({
+    to: recipients.min(1, "Ajoutez au moins un destinataire."),
+    cc: recipients.default([]),
+    bcc: recipients.default([]),
+    ...bodyFields,
+  })
+  .refine((m) => totalRecipients(m) <= MAX_RECIPIENTS, {
+    message: `${MAX_RECIPIENTS} destinataires maximum.`,
+    path: ["to"],
+  });
+export type ForwardMessageInput = z.infer<typeof forwardMessageSchema>;
+
+export const cursorSchema = z.strictObject({
+  k: z.enum(["skip", "skiptoken"]),
+  v: z.string().min(1).max(2048),
+});
+export type Cursor = z.infer<typeof cursorSchema>;

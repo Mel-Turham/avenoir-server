@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import { appUrl, isProd } from "@/config/env";
+import { logger } from "@/lib/logger";
 import { sendSuccessResponse } from "@/lib/api-response";
 import { HttpError } from "@/lib/http-error";
 import { validatedQuery } from "@/middlewares/validate";
@@ -17,9 +18,18 @@ import {
   updateCalendarSelectionService,
 } from "@/modules/integrations/integrations.service";
 import { CallbackError } from "@/modules/integrations/oauth-state";
+import {
+  completeOutlookConnectService,
+  disconnectOutlookService,
+  startOutlookConnectService,
+} from "@/modules/integrations/outlook/outlook.service";
+import { handleMailNotifications } from "@/modules/mail/mail.realtime";
 
 export const GOOGLE_OAUTH_COOKIE = "avenoir_gcal_oauth";
 const COOKIE_PATH = "/api/v1/integrations/google";
+export const OUTLOOK_OAUTH_COOKIE = "avenoir_outlook_oauth";
+const OUTLOOK_COOKIE_PATH = "/api/v1/integrations/outlook";
+const MAX_VALIDATION_TOKEN_LENGTH = 1024;
 
 const currentUserId = (req: Pick<Request, "userId">) => {
   if (!req.userId) throw new HttpError(401, "Authentification requise");
@@ -84,4 +94,55 @@ export const disconnectGoogleController = async (req: Request, res: Response) =>
   const { removeCalendar } = validatedQuery<DisconnectQuery>(req);
   await disconnectGoogleService(currentUserId(req), removeCalendar);
   return res.status(204).end();
+};
+
+export const outlookConnectController = async (req: Request, res: Response) => {
+  const { url, binding, ttlMs } = await startOutlookConnectService(currentUserId(req));
+  res.cookie(OUTLOOK_OAUTH_COOKIE, binding, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: "lax",
+    path: OUTLOOK_COOKIE_PATH,
+    maxAge: ttlMs,
+  });
+  return sendSuccessResponse(res, { url });
+};
+
+export const outlookCallbackController = async (req: Request, res: Response) => {
+  const binding: unknown = req.cookies?.[OUTLOOK_OAUTH_COOKIE];
+  res.clearCookie(OUTLOOK_OAUTH_COOKIE, { path: OUTLOOK_COOKIE_PATH });
+
+  const query = callbackQuerySchema.safeParse(req.query);
+  if (!query.success) return res.redirect(settingsUrl({ outlook: "error", reason: "invalid_state" }));
+  const { code, state, error } = query.data;
+  if (error) return res.redirect(settingsUrl({ outlook: "error", reason: "denied" }));
+  if (!code || !state) return res.redirect(settingsUrl({ outlook: "error", reason: "invalid_state" }));
+
+  try {
+    await completeOutlookConnectService({
+      code,
+      state,
+      binding: typeof binding === "string" ? binding : undefined,
+    });
+    return res.redirect(settingsUrl({ outlook: "connected" }));
+  } catch (err) {
+    const reason = err instanceof CallbackError ? err.reason : "failed";
+    if (!(err instanceof CallbackError)) req.log.error({ err }, "Outlook callback failed");
+    return res.redirect(settingsUrl({ outlook: "error", reason }));
+  }
+};
+
+export const disconnectOutlookController = async (req: Request, res: Response) => {
+  await disconnectOutlookService(currentUserId(req));
+  return res.status(204).end();
+};
+
+export const outlookWebhookController = (req: Request, res: Response) => {
+  const token = req.query.validationToken;
+  if (typeof token === "string") {
+    if (token.length > MAX_VALIDATION_TOKEN_LENGTH) return res.status(400).end();
+    return res.status(200).type("text/plain").send(token);
+  }
+  res.status(202).end();
+  handleMailNotifications(req.body).catch((err) => logger.error({ err }, "Notifications Outlook non traitées"));
 };

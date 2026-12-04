@@ -5,7 +5,12 @@ import authRoutes from "@/modules/auth/auth.routes";
 import { chatRouter } from "@/modules/chat/chat.routes";
 import { notificationsRouter, pushRouter } from "@/modules/notifications/notifications.routes";
 import healthRoutes from "@/modules/health/health.routes";
-import { integrationsCallbackRouter, integrationsRouter } from "@/modules/integrations/integrations.routes";
+import {
+  integrationsCallbackRouter,
+  integrationsRouter,
+  integrationsWebhookRouter,
+} from "@/modules/integrations/integrations.routes";
+import { mailRouter } from "@/modules/mail/mail.routes";
 import { dashboardRouter } from "@/modules/dashboard/dashboard.routes";
 import { eventsRouter } from "@/modules/events/events.routes";
 import { tasksRouter } from "@/modules/tasks/tasks.routes";
@@ -22,6 +27,7 @@ import {
 const router = Router();
 router.use("/health", healthRoutes);
 router.use("/auth", authRoutes);
+router.use("/integrations", integrationsWebhookRouter);
 
 router.use(identifyUser);
 router.use(apiLimiter);
@@ -31,6 +37,7 @@ router.use("/users/me/invitations", receivedInvitationRouter);
 router.use("/users/me/notifications", notificationsRouter);
 router.use("/users/me/push", pushRouter);
 router.use("/users/me/sessions", sessionsRouter);
+router.use("/users/me/mail", mailRouter);
 router.use("/users", userRoutes);
 router.use("/workspaces", workspaceRouter);
 router.use("/workspaces/:workspaceId", tasksRouter);

@@ -2,6 +2,7 @@ import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
 import { runCalendarSyncs } from "@/modules/integrations/google/google.sync";
 import { purgeExpiredOauthStates } from "@/modules/integrations/oauth-state";
+import { pollMailboxes, renewMailSubscriptions } from "@/modules/mail/mail.realtime";
 import {
   purgeOldNotifications,
   runDailyDigests,
@@ -23,6 +24,8 @@ const JOBS: Job[] = [
   },
   { name: "google-calendar-sync", run: runCalendarSyncs, every: 1 },
   { name: "oauth-state-purge", run: purgeExpiredOauthStates, every: 60 },
+  { name: "outlook-mail-poll", run: pollMailboxes, every: 1 },
+  { name: "outlook-mail-subscriptions", run: renewMailSubscriptions, every: 60 },
 ];
 
 let timer: ReturnType<typeof setInterval> | null = null;
