@@ -174,6 +174,13 @@ export const mailAccountLimiter = createLimiter({
   message: "Trop de tentatives de connexion de compte mail, réessayez dans quelques minutes.",
 });
 
+export const mailLogoLimiter = createLimiter({
+  windowMs: MIN,
+  limit: 600,
+  keyGenerator: ipKey,
+  message: "Trop de requêtes, réessayez dans un instant.",
+});
+
 export const mailDiscoverLimiter = createLimiter({
   windowMs: 10 * MIN,
   limit: 30,
