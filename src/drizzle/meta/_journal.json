@@ -120,6 +120,13 @@
       "when": 1795545732708,
       "tag": "0016_session_location",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796386395550,
+      "tag": "0017_outlook_mail",
+      "breakpoints": true
     }
   ]
 }

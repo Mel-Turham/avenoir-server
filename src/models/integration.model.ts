@@ -11,7 +11,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { users } from "@/models/user.model";
 
-export const integrationProviderEnum = pgEnum("integration_provider", ["google"]);
+export const integrationProviderEnum = pgEnum("integration_provider", ["google", "outlook"]);
 
 export const integrationStatusEnum = pgEnum("integration_status", [
   "active",
