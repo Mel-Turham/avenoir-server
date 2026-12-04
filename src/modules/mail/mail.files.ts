@@ -1,7 +1,14 @@
 export const INLINE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]);
-export const INLINE_IMAGE_MAX_BYTES = 1024 * 1024;
-export const INLINE_IMAGES_TOTAL_BYTES = 4 * 1024 * 1024;
+export const INLINE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const INLINE_IMAGES_TOTAL_BYTES = 10 * 1024 * 1024;
 export const INLINE_IMAGES_MAX = 20;
+
+export const referencedContentIds = (html: string) =>
+  new Set(
+    [...html.matchAll(/cid:([^"'\s)>]+)/gi)].map((match) =>
+      (match[1] ?? "").trim().replace(/^<|>$/g, "").toLowerCase(),
+    ),
+  );
 
 const UNSAFE_INLINE_TYPES =
   /^(?:text\/html|text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml|application\/javascript|text\/javascript)$/i;

@@ -34,18 +34,22 @@ const toIso = (value: Date | string | undefined) => {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
-const isAttachmentNode = (node: MessageStructureObject) => {
+const isAttachmentNode = (node: MessageStructureObject, parentType: string) => {
   if (node.childNodes?.length) return false;
   const disposition = node.disposition?.toLowerCase();
-  if (disposition === "attachment") return true;
-  if (disposition === "inline") return false;
   const type = node.type.toLowerCase();
+  if (disposition === "attachment") return true;
+  if (disposition === "inline") return parentType !== "multipart/related" && !type.startsWith("text/");
   const named = Boolean(node.dispositionParameters?.filename ?? node.parameters?.name);
   return named && !type.startsWith("text/") && !type.startsWith("multipart/");
 };
 
-export const hasAttachment = (node: MessageStructureObject | undefined): boolean =>
-  Boolean(node && (isAttachmentNode(node) || node.childNodes?.some(hasAttachment)));
+export const hasAttachment = (node: MessageStructureObject | undefined, parentType = ""): boolean =>
+  Boolean(
+    node &&
+      (isAttachmentNode(node, parentType) ||
+        node.childNodes?.some((child) => hasAttachment(child, node.type.toLowerCase()))),
+  );
 
 export type TextPart = { part: string; html: boolean; encoding: string; charset: string };
 
