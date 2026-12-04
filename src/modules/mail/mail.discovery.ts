@@ -2,6 +2,14 @@ import { Resolver } from "node:dns/promises";
 import { HttpError } from "@/lib/http-error";
 import { fetchPublicText, isValidHostname } from "@/lib/network-guard";
 import { logger } from "@/lib/logger";
+import {
+  brand,
+  brandOf,
+  GOOGLE_DOMAINS,
+  type MailBrand,
+  type MailBrandKey,
+  MICROSOFT_DOMAINS,
+} from "@/modules/mail/mail.brands";
 import { findProvider } from "@/modules/mail/providers";
 import { ALLOWED_IMAP, ALLOWED_SMTP, type MailSecurity, type ServerSettings } from "@/modules/mail/mail.servers";
 
@@ -14,6 +22,7 @@ export type OAuthDiscovery = {
   available: boolean;
   email: string;
   providerName: string;
+  brand: MailBrandKey;
 };
 
 export type PasswordDiscovery = {
@@ -22,6 +31,7 @@ export type PasswordDiscovery = {
   available: boolean;
   email: string;
   providerName: string | null;
+  brand: MailBrandKey;
   username: string;
   imap: ServerSettings;
   smtp: ServerSettings;
@@ -32,19 +42,6 @@ export type PasswordDiscovery = {
 
 export type MailDiscovery = OAuthDiscovery | PasswordDiscovery;
 
-
-const MICROSOFT_DOMAINS = new Set([
-  "outlook.com", "outlook.fr", "outlook.be", "outlook.de", "outlook.es", "outlook.it",
-  "hotmail.com", "hotmail.fr", "hotmail.be", "hotmail.co.uk", "hotmail.de", "hotmail.es", "hotmail.it",
-  "live.com", "live.fr", "live.be", "live.co.uk", "msn.com", "windowslive.com",
-]);
-const GOOGLE_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
-const ICLOUD_DOMAINS = new Set(["icloud.com", "me.com", "mac.com"]);
-const YAHOO_DOMAIN = /^(?:yahoo|ymail|rocketmail)\.[a-z.]+$/;
-
-const GOOGLE_APP_PASSWORD = "https://myaccount.google.com/apppasswords";
-const YAHOO_APP_PASSWORD = "https://login.yahoo.com/myaccount/security/app-password";
-const ICLOUD_APP_PASSWORD = "https://account.apple.com/account/manage";
 
 const GMAIL_SERVERS = {
   imap: { host: "imap.gmail.com", port: 993, security: "tls" as const },
@@ -289,12 +286,7 @@ const cachedLookup = (domain: string) => {
   return entry.value;
 };
 
-const appPasswordFor = (domain: string, google: boolean) => {
-  if (google) return { url: GOOGLE_APP_PASSWORD };
-  if (YAHOO_DOMAIN.test(domain)) return { url: YAHOO_APP_PASSWORD };
-  if (ICLOUD_DOMAINS.has(domain)) return { url: ICLOUD_APP_PASSWORD };
-  return null;
-};
+const appPasswordFor = (target: MailBrand) => (target.appPasswordUrl ? { url: target.appPasswordUrl } : null);
 
 const fillUsername = (template: string, email: string) => {
   const at = email.lastIndexOf("@");
@@ -326,21 +318,24 @@ export const discoverMailSettings = async (rawEmail: string): Promise<MailDiscov
       available: findProvider("outlook")?.available() ?? false,
       email,
       providerName: "Microsoft",
+      brand: MICROSOFT_DOMAINS.has(domain) ? "outlook" : "microsoft365",
     };
   }
 
   if (config.kind === "google") {
+    const google = brand(config.workspace ? "google_workspace" : "gmail");
     return {
       method: "password",
       provider: "imap",
       available: imapAvailable(),
       email,
-      providerName: config.workspace ? "Google Workspace" : "Gmail",
+      providerName: google.name,
+      brand: google.key,
       username: email,
       ...GMAIL_SERVERS,
       source: "known",
       verified: true,
-      appPassword: appPasswordFor(domain, true),
+      appPassword: appPasswordFor(google),
     };
   }
 
@@ -350,17 +345,19 @@ export const discoverMailSettings = async (rawEmail: string): Promise<MailDiscov
     ]);
   }
 
+  const detected = brandOf({ provider: "imap", email, imapHost: config.config.imap.host });
   return {
     method: "password",
     provider: "imap",
     available: imapAvailable(),
     email,
-    providerName: config.config.providerName,
+    providerName: config.config.providerName ?? (detected.key === "other" ? null : detected.name),
+    brand: detected.key,
     username: fillUsername(config.config.usernameTemplate, email),
     imap: config.config.imap,
     smtp: config.config.smtp,
     source: config.source,
     verified: config.verified,
-    appPassword: appPasswordFor(domain, false),
+    appPassword: appPasswordFor(detected),
   };
 };

@@ -9,6 +9,7 @@ import { type CreateAccountInput, MAX_MAIL_ACCOUNTS, type UpdateAccountInput } f
 import {
   classifyMailError,
   closeImap,
+  imapAuthMessage,
   type MailCredentials,
   MailServerError,
   testImapLogin,
@@ -17,16 +18,13 @@ import {
 import { startImapWatcher, stopImapWatcher } from "@/modules/mail/providers/imap/imap.realtime";
 import { isOnline } from "@/socket/presence";
 
-const AUTH_HINT =
-  "Vérifiez l'identifiant et le mot de passe. Si la double authentification est activée, utilisez un mot de passe d'application.";
-
 const LABELS = { imap: "IMAP (réception)", smtp: "SMTP (envoi)" } as const;
 
-const connectionError = (err: unknown, server: "imap" | "smtp") => {
+const connectionError = (err: unknown, server: "imap" | "smtp", email: string, imapHost: string) => {
   const label = LABELS[err instanceof MailServerError ? err.server : server];
   switch (classifyMailError(err)) {
     case "auth":
-      return new HttpError(422, `Le serveur ${label} a refusé la connexion. ${AUTH_HINT}`, [
+      return new HttpError(422, imapAuthMessage({ provider: "imap", email, imapHost }, err), [
         { source: "body", field: "password", message: "Identifiants refusés." },
       ]);
     case "certificate":
@@ -47,16 +45,16 @@ const connectionError = (err: unknown, server: "imap" | "smtp") => {
   }
 };
 
-const verifyCredentials = async (credentials: MailCredentials) => {
+const verifyCredentials = async (credentials: MailCredentials, email: string) => {
   try {
     await testImapLogin(credentials);
   } catch (err) {
-    throw connectionError(err, "imap");
+    throw connectionError(err, "imap", email, credentials.imap.host);
   }
   try {
     await testSmtpLogin(credentials);
   } catch (err) {
-    throw connectionError(err, "smtp");
+    throw connectionError(err, "smtp", email, credentials.imap.host);
   }
 };
 
@@ -92,7 +90,7 @@ export const createImapAccount = async (userId: string, input: CreateAccountInpu
     imap: input.imap,
     smtp: input.smtp,
   };
-  await verifyCredentials(credentials);
+  await verifyCredentials(credentials, input.email);
 
   try {
     const [account] = await db
@@ -161,7 +159,7 @@ export const updateImapAccount = async (
         security: account.smtpSecurity ?? "tls",
       },
     };
-    await verifyCredentials(credentials);
+    await verifyCredentials(credentials, account.email);
     Object.assign(changes, {
       accountId: identityOf(credentials),
       username: credentials.username,

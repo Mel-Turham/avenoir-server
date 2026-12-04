@@ -10,7 +10,8 @@ import {
   NOT_CONNECTED,
   REVOKED_MESSAGE,
 } from "@/modules/mail/mail.account";
-import type { MailAccountView } from "@/modules/mail/mail.mapper";
+import { brandOf } from "@/modules/mail/mail.brands";
+import type { MailAccountSettings, MailAccountView } from "@/modules/mail/mail.mapper";
 import {
   type DeleteMessageQuery,
   type FoldersQuery,
@@ -49,6 +50,26 @@ const withAccount = async <T>(
   }
 };
 
+const settingsOf = (account: MailAccount): MailAccountSettings | null => {
+  if (
+    account.provider !== "imap" ||
+    !account.username ||
+    !account.imapHost ||
+    !account.imapPort ||
+    !account.imapSecurity ||
+    !account.smtpHost ||
+    !account.smtpPort ||
+    !account.smtpSecurity
+  ) {
+    return null;
+  }
+  return {
+    username: account.username,
+    imap: { host: account.imapHost, port: account.imapPort, security: account.imapSecurity },
+    smtp: { host: account.smtpHost, port: account.smtpPort, security: account.smtpSecurity },
+  };
+};
+
 export const toAccountView = (account: MailAccount): MailAccountView => ({
   id: account.id,
   provider: account.provider,
@@ -57,6 +78,8 @@ export const toAccountView = (account: MailAccount): MailAccountView => ({
   status: account.status,
   lastError: account.lastError,
   realtime: findProvider(account.provider)?.realtime() ?? "polling",
+  brand: brandOf(account),
+  settings: settingsOf(account),
   connectedAt: account.createdAt,
 });
 

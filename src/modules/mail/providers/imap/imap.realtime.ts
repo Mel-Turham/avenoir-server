@@ -10,7 +10,7 @@ import {
   closeImap,
   createImapClient,
   credentialsOf,
-  IMAP_AUTH_MESSAGE,
+  imapAuthMessage,
 } from "@/modules/mail/providers/imap/imap.connection";
 import { encodeMessageId } from "@/modules/mail/providers/imap/imap.ids";
 import { SUMMARY_QUERY } from "@/modules/mail/providers/imap/imap.mapper";
@@ -65,7 +65,7 @@ const fail = async (watcher: Watcher, err: unknown) => {
   if (classifyMailError(err) === "auth") {
     failures.delete(account.id);
     closeImap(account.id);
-    await markAccountFailed(account, "revoked", IMAP_AUTH_MESSAGE).catch(() => undefined);
+    await markAccountFailed(account, "revoked", imapAuthMessage(account, err)).catch(() => undefined);
     return;
   }
   const attempts = (failures.get(account.id)?.attempts ?? 0) + 1;

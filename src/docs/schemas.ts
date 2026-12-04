@@ -18,6 +18,7 @@ import {
   workspaceRoleEnum,
 } from "@/models";
 import { PERMISSIONS } from "@/lib/permissions";
+import { MAIL_BRANDS } from "@/modules/mail/mail.brands";
 
 const color = z.enum(userColorEnum.enumValues);
 const dateTime = z.iso.datetime();
@@ -419,6 +420,16 @@ export const googleIntegrationSchema = z.object({
     .optional(),
 });
 
+const mailServerSchema = z.object({
+  host: z.string(),
+  port: z.int(),
+  security: z.enum(["tls", "starttls"]),
+});
+
+const mailBrandKey = z
+  .enum(MAIL_BRANDS)
+  .describe("Fournisseur reconnu, pour afficher son logo ; `other` si inconnu");
+
 export const mailAccountSchema = z.object({
   id: z.uuid(),
   provider: z.enum(mailProviderEnum.enumValues).describe("`outlook` : Microsoft Graph ; `gmail` : API Gmail ; `imap` : IMAP/SMTP"),
@@ -429,6 +440,18 @@ export const mailAccountSchema = z.object({
   realtime: z
     .enum(["webhook", "polling", "idle"])
     .describe("Comment les nouveaux mails arrivent : instantané (`webhook`, `idle`) ou relève chaque minute (`polling`)"),
+  brand: z.object({
+    key: mailBrandKey,
+    name: z.string().describe("Nom à afficher, par exemple « Gmail » ou « iCloud Mail »"),
+    appPasswordUrl: z
+      .url()
+      .nullable()
+      .describe("Page où créer un mot de passe d'application, à proposer quand le compte est `revoked`"),
+  }),
+  settings: z
+    .object({ username: z.string(), imap: mailServerSchema, smtp: mailServerSchema })
+    .nullable()
+    .describe("Réglages de connexion des comptes `imap` (sans le mot de passe), `null` pour les autres"),
   connectedAt: dateTime,
 });
 
@@ -440,7 +463,7 @@ const mailAddressSchema = z.object({
 const mailImportance = z.enum(["low", "normal", "high"]);
 
 export const mailSummarySchema = z.object({
-  id: z.string().describe("Identifiant Outlook immuable du mail"),
+  id: z.string().describe("Identifiant opaque du mail, stable tant qu'il reste dans le même dossier"),
   conversationId: z.string().nullable(),
   folderId: z.string().nullable(),
   subject: z.string(),
@@ -491,12 +514,6 @@ export const mailFolderSchema = z.object({
   totalCount: z.int(),
 });
 
-const mailServerSchema = z.object({
-  host: z.string(),
-  port: z.int(),
-  security: z.enum(["tls", "starttls"]),
-});
-
 export const mailDiscoverySchema = z.discriminatedUnion("method", [
   z.object({
     method: z.literal("oauth").describe("Connexion par le fournisseur : redirigez vers `POST /integrations/{provider}/connect`"),
@@ -504,6 +521,7 @@ export const mailDiscoverySchema = z.discriminatedUnion("method", [
     available: z.boolean().describe("Ce type de compte est configuré sur le serveur"),
     email: z.email(),
     providerName: z.string(),
+    brand: mailBrandKey,
   }),
   z.object({
     method: z.literal("password").describe("Connexion IMAP/SMTP avec mot de passe"),
@@ -511,6 +529,7 @@ export const mailDiscoverySchema = z.discriminatedUnion("method", [
     available: z.boolean().describe("Ce type de compte est configuré sur le serveur"),
     email: z.email(),
     providerName: z.string().nullable(),
+    brand: mailBrandKey,
     username: z.string().describe("Identifiant à proposer, modifiable"),
     imap: mailServerSchema,
     smtp: mailServerSchema,

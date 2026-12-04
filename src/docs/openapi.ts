@@ -117,6 +117,7 @@ import {
 import {
   accountParamsSchema as mailAccountParamsSchema,
   attachmentParamsSchema as mailAttachmentParamsSchema,
+  createAccountSchema as mailCreateAccountSchema,
   deleteMessageQuerySchema as mailDeleteQuerySchema,
   discoverSchema as mailDiscoverSchema,
   foldersQuerySchema as mailFoldersQuerySchema,
@@ -126,6 +127,7 @@ import {
   messageQuerySchema as mailMessageQuerySchema,
   replyMessageSchema as mailReplySchema,
   sendMessageSchema as mailSendSchema,
+  updateAccountSchema as mailUpdateAccountSchema,
   updateMessageSchema as mailUpdateSchema,
 } from "@/modules/mail/mail.schema";
 import { REFRESH_COOKIE } from "@/utils/cookies";
@@ -1783,6 +1785,31 @@ const operations: Operation[] = [
         },
       }),
     },
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/accounts",
+    tag: "Mails",
+    summary: "Connecter un compte IMAP/SMTP",
+    description:
+      "Deuxième étape de l'ajout, après `POST /users/me/mail/discover` quand `method` vaut `password`. Le serveur se connecte réellement en IMAP puis en SMTP avant d'enregistrer le compte ; le mot de passe est chiffré et ne sera jamais renvoyé. `username` vaut l'adresse par défaut. Ports acceptés : IMAP 993 (`tls`) ou 143 (`starttls`), SMTP 465 (`tls`) ou 587 (`starttls`). `422` si la connexion échoue : le message dit quel serveur a refusé et pourquoi (mot de passe, mot de passe d'application exigé, serveur injoignable, certificat invalide). `409` si l'adresse est déjà connectée ou si la limite de comptes est atteinte. 10 essais par 15 minutes.",
+    auth: true,
+    body: mailCreateAccountSchema,
+    ok: { status: 201, description: "Compte connecté", schema: success({ account: ref("MailAccount") }) },
+    errors: [409, 422, 429],
+  },
+  {
+    method: "patch",
+    path: "/users/me/mail/accounts/:accountId",
+    tag: "Mails",
+    summary: "Modifier un compte mail",
+    description:
+      "`displayName` se modifie pour tous les comptes. Pour un compte `imap`, on peut aussi changer `username`, `password`, `imap` et `smtp` (préremplis depuis `settings`) : `password` est alors obligatoire et la connexion est testée avant l'enregistrement. C'est ainsi qu'on reconnecte un compte passé en `revoked`. 10 essais par 15 minutes.",
+    auth: true,
+    params: mailAccountParamsSchema,
+    body: mailUpdateAccountSchema,
+    ok: { description: "Compte modifié", schema: success({ account: ref("MailAccount") }) },
+    errors: [404, 409, 422, 429],
   },
   {
     method: "delete",

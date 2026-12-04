@@ -3,6 +3,7 @@ import nodemailer from "nodemailer";
 import { resolvePublicHost, UnsafeHostError } from "@/lib/network-guard";
 import { openSecret } from "@/lib/secret-box";
 import type { MailAccount } from "@/models";
+import { authFailureMessage, brandOf } from "@/modules/mail/mail.brands";
 import { ALLOWED_IMAP, ALLOWED_SMTP, type MailSecurity } from "@/modules/mail/mail.servers";
 import { ImapNotFoundError } from "@/modules/mail/providers/imap/imap.ids";
 
@@ -35,8 +36,20 @@ export class MailServerError extends Error {
   }
 }
 
-export const IMAP_AUTH_MESSAGE =
-  "Le serveur mail a refusé l'identifiant ou le mot de passe. Mettez-le à jour pour reconnecter le compte.";
+const APP_PASSWORD_HINTS = /application-specific|app(?:lication)? password|apppassword|weblogin|webalert/i;
+
+const textOf = (err: unknown) => {
+  if (typeof err !== "object" || err === null) return "";
+  return ["responseText", "response", "message"]
+    .map((key) => (key in err ? Reflect.get(err, key) : undefined))
+    .filter((value): value is string => typeof value === "string")
+    .join(" ");
+};
+
+export const imapAuthMessage = (
+  account: Pick<MailAccount, "provider" | "email" | "imapHost">,
+  err: unknown,
+) => authFailureMessage(brandOf(account), APP_PASSWORD_HINTS.test(textOf(err)));
 
 const CONNECT_TIMEOUT_MS = 15_000;
 const IDLE_CLOSE_MS = 5 * 60_000;

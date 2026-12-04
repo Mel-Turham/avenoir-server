@@ -1,4 +1,6 @@
 import type { MailAccount, MailProviderName } from "@/models";
+import type { MailBrand } from "@/modules/mail/mail.brands";
+import type { ServerSettings } from "@/modules/mail/mail.servers";
 
 export type MailAddress = { name: string | null; email: string };
 
@@ -57,7 +59,15 @@ export type MailAccountView = {
   status: MailAccount["status"];
   lastError: string | null;
   realtime: MailRealtimeMode;
+  brand: MailBrand;
+  settings: MailAccountSettings | null;
   connectedAt: Date;
+};
+
+export type MailAccountSettings = {
+  username: string;
+  imap: ServerSettings;
+  smtp: ServerSettings;
 };
 
 export type MailRealtimeMode = "webhook" | "polling" | "idle";

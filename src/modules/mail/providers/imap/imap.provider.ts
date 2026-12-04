@@ -36,7 +36,7 @@ import {
   closeImap,
   createSmtpTransport,
   credentialsOf,
-  IMAP_AUTH_MESSAGE,
+  imapAuthMessage,
   type PoolEntry,
   withImap,
 } from "@/modules/mail/providers/imap/imap.connection";
@@ -408,10 +408,12 @@ export const imapProvider: MailProvider = {
     switch (classifyMailError(err)) {
       case "not_found":
         return new HttpError(404, notFound);
-      case "auth":
+      case "auth": {
         closeImap(account.id);
-        await markAccountFailed(account, "revoked", IMAP_AUTH_MESSAGE);
-        return new HttpError(409, IMAP_AUTH_MESSAGE);
+        const message = imapAuthMessage(account, err);
+        await markAccountFailed(account, "revoked", message);
+        return new HttpError(409, message);
+      }
       case "certificate":
         return new HttpError(502, "Le certificat du serveur mail n'est pas valide.");
       case "insecure":
