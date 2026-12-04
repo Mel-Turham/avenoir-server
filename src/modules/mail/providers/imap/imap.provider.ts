@@ -6,6 +6,7 @@ import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { secretBoxEnabled } from "@/lib/secret-box";
 import { type MailAccount, users } from "@/models";
+import { GoogleApiError, sendGmailMessage } from "@/modules/integrations/google/google.client";
 import { markAccountFailed } from "@/modules/mail/mail.account";
 import {
   bufferStream,
@@ -37,6 +38,7 @@ import {
   createSmtpTransport,
   credentialsOf,
   imapAuthMessage,
+  MailServerError,
   type PoolEntry,
   withImap,
 } from "@/modules/mail/providers/imap/imap.connection";
@@ -213,14 +215,26 @@ const deliver = async (account: MailAccount, mail: ComposedMail) => {
   if (composedSize(mail) > MAX_OUTGOING_BYTES) {
     throw new HttpError(413, "Le mail dépasse 30 Mo avec ses pièces jointes.");
   }
+  if (account.provider === "gmail") {
+    const { raw } = await buildMessage(mail, true);
+    await sendGmailMessage(account, raw);
+    return;
+  }
   const { raw, envelope } = await buildMessage(mail, false);
   const transport = await createSmtpTransport(await credentialsOf(account));
   try {
     await transport.sendMail({ envelope, raw });
+  } catch (err) {
+    if (classifyMailError(err) !== "connection") throw err;
+    logger.warn(
+      { accountId: account.id, host: account.smtpHost, port: account.smtpPort },
+      "Serveur SMTP injoignable : vérifiez que l'hébergeur de l'API autorise les ports 465 et 587",
+    );
+    throw new MailServerError("connection", "smtp", "Serveur SMTP injoignable");
   } finally {
     transport.close();
   }
-  if (account.provider === "gmail" || (account.imapHost && AUTO_SAVES_SENT.test(account.imapHost))) return;
+  if (account.imapHost && AUTO_SAVES_SENT.test(account.imapHost)) return;
   const copy = await buildMessage(mail, true);
   await withImap(account, async (client, entry) => {
     const sent = await specialUsePath(client, entry, "\\Sent");
@@ -405,6 +419,22 @@ export const imapProvider: MailProvider = {
 
   toHttpError: async (account, err, notFound) => {
     if (err instanceof HttpError) return err;
+    if (err instanceof GoogleApiError) {
+      if (err.status === 400) {
+        return new HttpError(422, "Gmail a refusé le mail. Vérifiez les destinataires et les pièces jointes.");
+      }
+      if (err.status === 413) return new HttpError(413, "Le mail est trop lourd pour Gmail.");
+      if (err.status === 429 || err.reason === "rateLimitExceeded" || err.reason === "userRateLimitExceeded") {
+        return new HttpError(429, "Gmail limite les envois, réessayez dans un instant.");
+      }
+      if (err.status === 403) {
+        const message = "Google refuse l'envoi pour ce compte. Reconnectez-le avec Google.";
+        await markAccountFailed(account, "revoked", message);
+        return new HttpError(409, message);
+      }
+      logger.warn({ status: err.status, reason: err.reason, accountId: account.id }, "Erreur API Gmail");
+      return new HttpError(502, "Gmail est indisponible, réessayez dans un instant.");
+    }
     switch (classifyMailError(err)) {
       case "not_found":
         return new HttpError(404, notFound);
@@ -419,7 +449,12 @@ export const imapProvider: MailProvider = {
       case "insecure":
         return new HttpError(502, "Le serveur mail ne propose plus de connexion chiffrée.");
       case "connection":
-        return new HttpError(502, "Le serveur mail est injoignable, réessayez dans un instant.");
+        return new HttpError(
+          502,
+          err instanceof MailServerError && err.server === "smtp"
+            ? "Le serveur d'envoi des mails (SMTP) est injoignable, le mail n'est pas parti. Réessayez dans un instant."
+            : "Le serveur mail est injoignable, réessayez dans un instant.",
+        );
       case "unsafe_host":
         return new HttpError(422, "Ce serveur mail n'est pas autorisé.");
       case "rejected":

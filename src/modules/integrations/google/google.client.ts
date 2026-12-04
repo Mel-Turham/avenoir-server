@@ -227,6 +227,45 @@ export const googleApi = async <T>(
   throw new GoogleApiError(503, "Google Calendar indisponible");
 };
 
+const GMAIL_SEND_URL = `${env.GMAIL_API_URL.replace(/\/$/, "")}/upload/gmail/v1/users/me/messages/send?uploadType=media`;
+const GMAIL_SEND_TIMEOUT_MS = 120_000;
+
+export const sendGmailMessage = async (account: MailAccount, raw: Buffer) => {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const token = await googleAccessToken(account);
+    const res = await fetch(GMAIL_SEND_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "message/rfc822" },
+      body: raw,
+      signal: AbortSignal.timeout(GMAIL_SEND_TIMEOUT_MS),
+    });
+    if (res.ok) {
+      await res.body?.cancel();
+      return;
+    }
+    if (res.status === 401 && attempt === 0) {
+      await res.body?.cancel();
+      account.accessTokenExpiresAt = null;
+      continue;
+    }
+    if (res.status === 429 && attempt < 2) {
+      await res.body?.cancel();
+      await Bun.sleep(1000 * 2 ** attempt);
+      continue;
+    }
+    const error = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string; errors?: { reason?: string }[] };
+    };
+    if (res.status === 401) throw new GoogleAuthRevokedError();
+    throw new GoogleApiError(
+      res.status,
+      error.error?.message ?? `Erreur Gmail (${res.status})`,
+      error.error?.errors?.[0]?.reason,
+    );
+  }
+  throw new GoogleApiError(429, "Gmail limite les envois", "rateLimitExceeded");
+};
+
 export const revokeGoogleToken = async (integration: GoogleOwner) => {
   if (!integration.refreshToken) return;
   await fetch(REVOKE_URL, {

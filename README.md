@@ -80,7 +80,9 @@ Chaque mail porte `senderLogo`, l'URL du logo de la marque de l'expéditeur, ser
 
 ### Gmail par OAuth
 
-Avec `GMAIL_OAUTH_ENABLED=true`, un compte Gmail ou Google Workspace se connecte avec Google, sans mot de passe d'application : le client OAuth et la redirect URI de Google Agenda sont réutilisés, et les mails passent par IMAP et SMTP avec un jeton (XOAUTH2), comme dans Thunderbird. Le scope `https://mail.google.com/` est *restreint* : ajoutez-le à l'écran de consentement de la Google Cloud Console ; tant que l'app n'est pas validée par Google (audit de sécurité), seuls les comptes testeurs peuvent se connecter. Sans cette variable, la détection propose l'IMAP avec mot de passe d'application.
+Avec `GMAIL_OAUTH_ENABLED=true`, un compte Gmail ou Google Workspace se connecte avec Google, sans mot de passe d'application : le client OAuth et la redirect URI de Google Agenda sont réutilisés, et les mails passent par IMAP et SMTP avec un jeton (XOAUTH2), comme dans Thunderbird. Le scope `https://mail.google.com/` est *restreint* : ajoutez-le à l'écran de consentement de la Google Cloud Console ; tant que l'app n'est pas validée par Google (audit de sécurité), seuls les comptes testeurs peuvent se connecter. Sans cette variable, la détection propose l'IMAP avec mot de passe d'application. Les mails de ces comptes partent par l'API Gmail en HTTPS, pas en SMTP.
+
+L'envoi des comptes IMAP/SMTP a besoin des ports sortants 465 ou 587 : certains hébergeurs les bloquent (Render sur l'offre gratuite, par exemple). Outlook et Gmail connectés par OAuth n'en dépendent pas.
 
 ### Outlook (mails et agenda)
 
