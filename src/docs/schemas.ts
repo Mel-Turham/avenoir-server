@@ -485,7 +485,7 @@ export const mailSummarySchema = z.object({
     .url()
     .nullable()
     .describe(
-      "Logo de la marque de l'expéditeur, à afficher dans un `<img>` ; `null` pour une adresse perso (Gmail, Outlook.com…). L'URL peut répondre `404` si aucun logo n'est trouvé : affichez alors les initiales.",
+      "Image de l'expéditeur, à afficher dans un `<img>` : la photo de profil Avenoir si l'expéditeur est l'utilisateur lui-même (un de ses comptes mail) ou un membre d'un de ses espaces, sinon le logo de la marque de son domaine. `null` pour une adresse perso inconnue (Gmail, Outlook.com…). Le logo peut répondre `404` : affichez alors les initiales.",
     ),
 });
 

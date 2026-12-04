@@ -2,7 +2,7 @@ import { HttpError } from "@/lib/http-error";
 import type { MailAccount } from "@/models";
 import { listMailAccounts } from "@/modules/mail/mail.account";
 import type { MailSummary } from "@/modules/mail/mail.mapper";
-import { withSenderLogo } from "@/modules/mail/mail.logos";
+import { decorateSenders } from "@/modules/mail/mail.senders";
 import { type UnifiedCursor, type UnifiedInboxQuery, unifiedCursorSchema } from "@/modules/mail/mail.schema";
 import { findProvider } from "@/modules/mail/providers";
 
@@ -79,7 +79,9 @@ export const unifiedInboxService = async (userId: string, { limit, cursor, unrea
   }
 
   return {
-    messages: merged.map(({ message, accountId }): UnifiedMessage => ({ ...withSenderLogo(message), accountId })),
+    messages: (await decorateSenders(userId, merged.map(({ message }) => message))).map(
+      (message, index): UnifiedMessage => ({ ...message, accountId: merged[index]?.accountId ?? "" }),
+    ),
     nextCursor: encodeCursor(next),
     errors,
   };
