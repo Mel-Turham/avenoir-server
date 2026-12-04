@@ -1,0 +1,432 @@
+import { eq } from "drizzle-orm";
+import type { FetchMessageObject, ImapFlow, ListResponse } from "imapflow";
+import { type ParsedMail, simpleParser } from "mailparser";
+import { db } from "@/config/db";
+import { HttpError } from "@/lib/http-error";
+import { logger } from "@/lib/logger";
+import { secretBoxEnabled } from "@/lib/secret-box";
+import { type MailAccount, users } from "@/models";
+import { markAccountFailed } from "@/modules/mail/mail.account";
+import {
+  bufferStream,
+  INLINE_IMAGE_MAX_BYTES,
+  INLINE_IMAGE_TYPES,
+  INLINE_IMAGES_MAX,
+  INLINE_IMAGES_TOTAL_BYTES,
+  safeDownloadType,
+} from "@/modules/mail/mail.files";
+import {
+  type MailAttachmentView,
+  type MailFolderRole,
+  type MailFolderView,
+  type MailSummary,
+  sortMailFolders,
+} from "@/modules/mail/mail.mapper";
+import { normalizeContentId, sanitizeMailHtml, textToHtml } from "@/modules/mail/mail.sanitize";
+import {
+  buildMessage,
+  type ComposedMail,
+  composedSize,
+  composeForward,
+  composeNew,
+  composeReply,
+} from "@/modules/mail/providers/imap/imap.compose";
+import {
+  classifyMailError,
+  closeImap,
+  createSmtpTransport,
+  credentialsOf,
+  imapAuthMessage,
+  type PoolEntry,
+  withImap,
+} from "@/modules/mail/providers/imap/imap.connection";
+import {
+  decodeAttachmentId,
+  decodeFolderId,
+  decodeMessageId,
+  decodeOffset,
+  encodeAttachmentId,
+  encodeFolderId,
+  encodeMessageId,
+  encodeOffset,
+  ImapNotFoundError,
+  type MessageRef,
+} from "@/modules/mail/providers/imap/imap.ids";
+import { SUMMARY_QUERY, toAddresses, toImapSummary } from "@/modules/mail/providers/imap/imap.mapper";
+import { fetchSummary, summarize } from "@/modules/mail/providers/imap/imap.summaries";
+import { stopImapWatcher } from "@/modules/mail/providers/imap/imap.realtime";
+import type { MailProvider } from "@/modules/mail/providers/provider";
+
+const MB = 1024 * 1024;
+const MAX_SOURCE_BYTES = 40 * MB;
+const MAX_OUTGOING_BYTES = 30 * MB;
+
+const SPECIAL_USE_ROLES: Record<string, MailFolderRole> = {
+  "\\Inbox": "inbox",
+  "\\Drafts": "drafts",
+  "\\Sent": "sent",
+  "\\Trash": "deleted",
+  "\\Junk": "junk",
+  "\\Archive": "archive",
+};
+
+const WELL_KNOWN_SPECIAL_USE: Record<string, string> = {
+  drafts: "\\Drafts",
+  sentitems: "\\Sent",
+  deleteditems: "\\Trash",
+  junkemail: "\\Junk",
+  archive: "\\Archive",
+};
+
+const AUTO_SAVES_SENT = /(?:^|\.)(?:gmail\.com|googlemail\.com|office365\.com|outlook\.com)$/i;
+
+const selectable = (entry: ListResponse) => !entry.flags.has("\\Noselect") && !entry.flags.has("\\NonExistent");
+
+const rememberSpecialUse = (entry: PoolEntry, list: ListResponse[]) => {
+  entry.specialUse = new Map(
+    list.flatMap((item) => (item.specialUse && selectable(item) ? [[item.specialUse, item.path] as const] : [])),
+  );
+  return entry.specialUse;
+};
+
+const specialUsePath = async (client: ImapFlow, entry: PoolEntry, use: string) => {
+  const known = entry.specialUse ?? rememberSpecialUse(entry, await client.list());
+  return known.get(use);
+};
+
+const resolveFolder = async (client: ImapFlow, entry: PoolEntry, ref: string) => {
+  if (ref === "inbox") return "INBOX";
+  const use = WELL_KNOWN_SPECIAL_USE[ref];
+  if (use) {
+    const path = await specialUsePath(client, entry, use);
+    if (!path) throw new ImapNotFoundError();
+    return path;
+  }
+  return decodeFolderId(ref);
+};
+
+const openMailbox = async (client: ImapFlow, path: string, readOnly: boolean) => {
+  try {
+    const lock = await client.getMailboxLock(path, { readOnly, acquireTimeout: 30_000 });
+    const mailbox = client.mailbox;
+    if (!mailbox) {
+      lock.release();
+      throw new ImapNotFoundError();
+    }
+    return { lock, mailbox };
+  } catch (err) {
+    if (classifyMailError(err) === null && !(err instanceof ImapNotFoundError)) {
+      const response = typeof err === "object" && err !== null && "serverResponseCode" in err ? err.serverResponseCode : null;
+      if (response === "NONEXISTENT" || response === "TRYCREATE") throw new ImapNotFoundError();
+    }
+    throw err;
+  }
+};
+
+const withMessage = async <T>(
+  client: ImapFlow,
+  messageId: string,
+  readOnly: boolean,
+  run: (ref: MessageRef) => Promise<T>,
+) => {
+  const ref = decodeMessageId(messageId);
+  const { lock, mailbox } = await openMailbox(client, ref.path, readOnly);
+  try {
+    if (String(mailbox.uidValidity) !== ref.uidValidity) throw new ImapNotFoundError();
+    return await run(ref);
+  } finally {
+    lock.release();
+  }
+};
+
+const loadSource = async (client: ImapFlow, uid: number) => {
+  const meta = await client.fetchOne(String(uid), { uid: true, size: true }, { uid: true });
+  if (!meta) throw new ImapNotFoundError();
+  if ((meta.size ?? 0) > MAX_SOURCE_BYTES) throw new HttpError(413, "Ce mail est trop volumineux pour être ouvert dans Avenoir.");
+  const message = await client.fetchOne(String(uid), { ...SUMMARY_QUERY, source: true }, { uid: true });
+  if (!message || !message.source) throw new ImapNotFoundError();
+  return { message, source: message.source };
+};
+
+const parseSource = (source: Buffer) => simpleParser(source, { skipImageLinks: true, skipTextLinks: true });
+
+const isInlineImage = (attachment: ParsedMail["attachments"][number]) =>
+  Boolean(attachment.cid) && INLINE_IMAGE_TYPES.has(attachment.contentType.toLowerCase());
+
+const inlineImages = (parsed: ParsedMail) => {
+  let budget = INLINE_IMAGES_TOTAL_BYTES;
+  const images = new Map<string, string>();
+  for (const attachment of parsed.attachments) {
+    if (images.size >= INLINE_IMAGES_MAX || !isInlineImage(attachment) || !attachment.cid) continue;
+    if (attachment.size > INLINE_IMAGE_MAX_BYTES || budget - attachment.size < 0) continue;
+    budget -= attachment.size;
+    images.set(
+      normalizeContentId(attachment.cid),
+      `data:${attachment.contentType.toLowerCase()};base64,${attachment.content.toString("base64")}`,
+    );
+  }
+  return images;
+};
+
+const attachmentViews = (parsed: ParsedMail): MailAttachmentView[] =>
+  parsed.attachments.flatMap((attachment, index) =>
+    isInlineImage(attachment) && attachment.contentDisposition === "inline"
+      ? []
+      : [
+          {
+            id: encodeAttachmentId(index),
+            name: attachment.filename?.trim() || "pièce jointe",
+            contentType: attachment.contentType,
+            size: attachment.size,
+            isInline: attachment.contentDisposition === "inline",
+            kind: attachment.contentType.toLowerCase() === "message/rfc822" ? "item" : "file",
+          } satisfies MailAttachmentView,
+        ],
+  );
+
+const userTimeZone = async (account: MailAccount) => {
+  const user = await db.query.users.findFirst({ where: eq(users.id, account.userId), columns: { timezone: true } });
+  return user?.timezone ?? "UTC";
+};
+
+const loadOriginal = (account: MailAccount, messageId: string) =>
+  withImap(account, (client) =>
+    withMessage(client, messageId, true, async (ref) => {
+      const { source } = await loadSource(client, ref.uid);
+      return { ref, parsed: await parseSource(source) };
+    }),
+  );
+
+const addFlag = (account: MailAccount, ref: MessageRef, flag: string) =>
+  withImap(account, async (client) => {
+    const { lock, mailbox } = await openMailbox(client, ref.path, false);
+    try {
+      if (String(mailbox.uidValidity) === ref.uidValidity) {
+        await client.messageFlagsAdd(String(ref.uid), [flag], { uid: true });
+      }
+    } finally {
+      lock.release();
+    }
+  }).catch(() => undefined);
+
+const deliver = async (account: MailAccount, mail: ComposedMail) => {
+  if (composedSize(mail) > MAX_OUTGOING_BYTES) {
+    throw new HttpError(413, "Le mail dépasse 30 Mo avec ses pièces jointes.");
+  }
+  const { raw, envelope } = await buildMessage(mail, false);
+  const transport = await createSmtpTransport(await credentialsOf(account));
+  try {
+    await transport.sendMail({ envelope, raw });
+  } finally {
+    transport.close();
+  }
+  if (account.provider === "gmail" || (account.imapHost && AUTO_SAVES_SENT.test(account.imapHost))) return;
+  const copy = await buildMessage(mail, true);
+  await withImap(account, async (client, entry) => {
+    const sent = await specialUsePath(client, entry, "\\Sent");
+    if (sent) await client.append(sent, copy.raw, ["\\Seen"]);
+  }).catch((err) =>
+    logger.warn({ err: err instanceof Error ? err.message : err, accountId: account.id }, "Copie dans Envoyés impossible"),
+  );
+};
+
+const folderView = (entry: ListResponse, children: number, parentId: string | null): MailFolderView => ({
+  id: encodeFolderId(entry.path),
+  name: entry.name,
+  role: entry.specialUse ? (SPECIAL_USE_ROLES[entry.specialUse] ?? null) : entry.path.toUpperCase() === "INBOX" ? "inbox" : null,
+  parentId,
+  childCount: children,
+  unreadCount: entry.status?.unseen ?? 0,
+  totalCount: entry.status?.messages ?? 0,
+});
+
+export const imapProvider: MailProvider = {
+  name: "imap",
+  available: () => secretBoxEnabled,
+  realtime: () => "idle",
+
+  listFolders: (account, { parentId }) =>
+    withImap(account, async (client, entry) => {
+      const list = await client.list({ statusQuery: { messages: true, unseen: true } });
+      rememberSpecialUse(entry, list);
+      const byPath = new Map(list.map((item) => [item.path, item]));
+      const children = (path: string) => list.filter((item) => item.parentPath === path && selectable(item)).length;
+      const isContainer = (path: string) => {
+        const parent = byPath.get(path);
+        return Boolean(parent && !selectable(parent) && !parent.parentPath);
+      };
+
+      const parentPath = parentId ? decodeFolderId(parentId) : null;
+      const visible = list.filter((item) => {
+        if (!selectable(item)) return false;
+        if (parentPath !== null) return item.parentPath === parentPath;
+        return !item.parentPath || isContainer(item.parentPath);
+      });
+      return sortMailFolders(
+        visible.map((item) =>
+          folderView(
+            item,
+            children(item.path),
+            item.parentPath && !isContainer(item.parentPath) ? encodeFolderId(item.parentPath) : null,
+          ),
+        ),
+      );
+    }),
+
+  listMessages: (account, { folder, search, unread, limit, cursor }) =>
+    withImap(account, async (client, entry) => {
+      const path = await resolveFolder(client, entry, folder);
+      const offset = decodeOffset(cursor);
+      const { lock, mailbox } = await openMailbox(client, path, true);
+      try {
+        let messages: FetchMessageObject[];
+        let total: number;
+        if (search || unread) {
+          const found = await client.search(unread ? { seen: false } : { text: search }, { uid: true });
+          const uids = (found || []).sort((a, b) => b - a);
+          total = uids.length;
+          const page = uids.slice(offset, offset + limit);
+          messages = page.length > 0 ? await client.fetchAll(page, SUMMARY_QUERY, { uid: true }) : [];
+          messages.sort((a, b) => b.uid - a.uid);
+        } else {
+          total = mailbox.exists;
+          const end = total - offset;
+          const start = Math.max(1, end - limit + 1);
+          messages = end >= 1 ? await client.fetchAll(`${start}:${end}`, SUMMARY_QUERY) : [];
+          messages.sort((a, b) => b.seq - a.seq);
+        }
+        return {
+          messages: await summarize(client, messages, path, mailbox.uidValidity),
+          nextCursor: offset + limit < total ? encodeOffset(offset + limit) : null,
+        };
+      } finally {
+        lock.release();
+      }
+    }),
+
+  getMessage: (account, messageId, { images }) =>
+    withImap(account, (client) =>
+      withMessage(client, messageId, true, async (ref) => {
+        const { message, source } = await loadSource(client, ref.uid);
+        const parsed = await parseSource(source);
+        const summary: MailSummary = toImapSummary(message, ref.path, BigInt(ref.uidValidity), (parsed.text ?? "").replace(/\s+/g, " ").trim().slice(0, 200));
+        const html = parsed.html || parsed.textAsHtml || textToHtml(parsed.text ?? "");
+        const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inlineImages(parsed) });
+        return {
+          ...summary,
+          hasAttachments: parsed.attachments.some((a) => !isInlineImage(a)),
+          cc: toAddresses(message.envelope?.cc),
+          bcc: toAddresses(message.envelope?.bcc),
+          replyTo: toAddresses(message.envelope?.replyTo),
+          body: { html: body.content, remoteImagesBlocked: body.remoteImagesBlocked },
+          attachments: attachmentViews(parsed),
+        };
+      }),
+    ),
+
+  updateMessage: (account, messageId, input) =>
+    withImap(account, (client, entry) =>
+      withMessage(client, messageId, false, async (ref) => {
+        const range = String(ref.uid);
+        const options = { uid: true };
+        if (input.isRead !== undefined) {
+          await (input.isRead ? client.messageFlagsAdd(range, ["\\Seen"], options) : client.messageFlagsRemove(range, ["\\Seen"], options));
+        }
+        if (input.flagged !== undefined) {
+          await (input.flagged
+            ? client.messageFlagsAdd(range, ["\\Flagged"], options)
+            : client.messageFlagsRemove(range, ["\\Flagged"], options));
+        }
+        const validity = BigInt(ref.uidValidity);
+        const summary = await fetchSummary(client, ref.path, validity, ref.uid);
+        if (!input.folderId) return summary;
+
+        const destination = await resolveFolder(client, entry, input.folderId);
+        if (destination === ref.path) return summary;
+        const moved = await client.messageMove(range, destination, options);
+        const newUid = moved ? moved.uidMap?.get(ref.uid) : undefined;
+        if (!moved || !newUid || moved.uidValidity === undefined) {
+          return { ...summary, folderId: encodeFolderId(destination) };
+        }
+        return {
+          ...summary,
+          id: encodeMessageId({ path: destination, uidValidity: String(moved.uidValidity), uid: newUid }),
+          folderId: encodeFolderId(destination),
+        };
+      }),
+    ),
+
+  deleteMessage: (account, messageId, { permanent }) =>
+    withImap(account, (client, entry) =>
+      withMessage(client, messageId, false, async (ref) => {
+        const trash = await specialUsePath(client, entry, "\\Trash");
+        if (permanent || !trash || trash === ref.path) {
+          await client.messageDelete(String(ref.uid), { uid: true });
+          return;
+        }
+        await client.messageMove(String(ref.uid), trash, { uid: true });
+      }),
+    ),
+
+  downloadAttachment: async (account, messageId, attachmentId) => {
+    const index = decodeAttachmentId(attachmentId);
+    const { parsed } = await loadOriginal(account, messageId);
+    const attachment = parsed.attachments[index];
+    if (!attachment) throw new ImapNotFoundError();
+    const item = attachment.contentType.toLowerCase() === "message/rfc822";
+    const baseName = attachment.filename?.trim() || (item ? "message" : "piece-jointe");
+    return {
+      name: item && !/\.eml$/i.test(baseName) ? `${baseName}.eml` : baseName,
+      contentType: safeDownloadType(attachment.contentType),
+      body: bufferStream(attachment.content),
+    };
+  },
+
+  sendMessage: async (account, input, files) => {
+    await deliver(account, composeNew(account, input, files));
+  },
+
+  replyMessage: async (account, messageId, input, files) => {
+    const [{ ref, parsed }, timeZone] = await Promise.all([loadOriginal(account, messageId), userTimeZone(account)]);
+    await deliver(account, composeReply(account, parsed, input, files, timeZone));
+    await addFlag(account, ref, "\\Answered");
+  },
+
+  forwardMessage: async (account, messageId, input, files) => {
+    const [{ ref, parsed }, timeZone] = await Promise.all([loadOriginal(account, messageId), userTimeZone(account)]);
+    await deliver(account, composeForward(account, parsed, input, files, timeZone));
+    await addFlag(account, ref, "$Forwarded");
+  },
+
+  disconnect: async (account) => {
+    stopImapWatcher(account.id);
+    closeImap(account.id);
+  },
+
+  toHttpError: async (account, err, notFound) => {
+    if (err instanceof HttpError) return err;
+    switch (classifyMailError(err)) {
+      case "not_found":
+        return new HttpError(404, notFound);
+      case "auth": {
+        closeImap(account.id);
+        const message = imapAuthMessage(account, err);
+        await markAccountFailed(account, "revoked", message);
+        return new HttpError(409, message);
+      }
+      case "certificate":
+        return new HttpError(502, "Le certificat du serveur mail n'est pas valide.");
+      case "insecure":
+        return new HttpError(502, "Le serveur mail ne propose plus de connexion chiffrée.");
+      case "connection":
+        return new HttpError(502, "Le serveur mail est injoignable, réessayez dans un instant.");
+      case "unsafe_host":
+        return new HttpError(422, "Ce serveur mail n'est pas autorisé.");
+      case "rejected":
+        return new HttpError(422, "Le serveur mail a refusé la demande. Vérifiez les destinataires et les pièces jointes.");
+      default:
+        logger.warn({ err: err instanceof Error ? err.message : err, accountId: account.id }, "Erreur IMAP/SMTP");
+        return new HttpError(502, "Le serveur mail a renvoyé une erreur, réessayez dans un instant.");
+    }
+  },
+};

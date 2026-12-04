@@ -2,7 +2,7 @@
 
 API de [Avenoir](../front-end-avenoir), l'application qui réunit **tâches, calendrier et équipe** dans un seul espace.
 
-Elle gère les comptes et les sessions, les espaces de travail et leurs membres, les tâches, le calendrier, la messagerie en temps réel, les notifications (in-app, email et Web Push) et la synchronisation avec Google Agenda.
+Elle gère les comptes et les sessions, les espaces de travail et leurs membres, les tâches, le calendrier, la messagerie en temps réel, les notifications (in-app, email et Web Push), la synchronisation avec Google Agenda et Outlook Calendar, et un client mail multi-comptes (Outlook, IMAP/SMTP) dans l'espace personnel.
 
 ## Stack
 
@@ -59,13 +59,38 @@ Préfixe : `/api/v1`. Le détail de chaque route est dans `/api/docs`.
 | Équipe et dashboard  | `/workspaces/:id/team-stats`, `/dashboard`, `/category-stats`                              |
 | Messagerie           | `/workspaces/:id/conversations` (messages, pièces jointes, membres, épinglage)             |
 | Notifications        | `/users/me/notifications`, `/users/me/push`                                                |
-| Intégrations         | `/integrations`, `/integrations/google/*`                                                  |
+| Mails                | `/users/me/mail/accounts`, `/users/me/mail/accounts/:id/folders`, `/users/me/mail/accounts/:id/messages` (lecture, envoi, réponse, transfert, pièces jointes) |
+| Intégrations         | `/integrations`, `/integrations/google/*`, `/integrations/outlook/*`                       |
 
 ## Sessions
 
 Chaque connexion ouvre une session (refresh token en cookie `httpOnly`, access token JWT de 15 min qui porte l'id de session dans `sid`). Depuis les paramètres, l'utilisateur liste ses appareils connectés et peut en révoquer un, ou tous sauf le sien. Une session révoquée est refusée immédiatement par l'API et ses sockets sont fermés (`session:revoked`).
 
 La liste des sessions révoquées avant l'expiration de leur access token est gardée en mémoire : en déploiement sur plusieurs instances, il faudra la partager (Redis, par exemple), comme l'adaptateur Socket.IO.
+
+## Mails
+
+Un client mail dans l'espace personnel, à la manière de Thunderbird : l'utilisateur connecte jusqu'à 5 comptes et lit, envoie, répond et transfère ses mails depuis Avenoir. Les mails ne sont pas stockés : chaque appel passe par le fournisseur. Seuls les identifiants (chiffrés avec `INTEGRATIONS_ENCRYPTION_KEY`) et l'état du temps réel sont en base (`mail_accounts`).
+
+Chaque type de compte est un adaptateur qui implémente `MailProvider` (`src/modules/mail/providers/`) : les routes, la validation, le nettoyage du HTML et les événements temps réel sont communs. Aujourd'hui : Outlook (Microsoft Graph) et IMAP/SMTP pour les adresses pro et les autres fournisseurs (Gmail, Yahoo, iCloud… avec un mot de passe d'application), et Gmail par OAuth Google. L'adresse suffit à trouver les serveurs (`POST /users/me/mail/discover`). En IMAP, le temps réel passe par une connexion IDLE ouverte tant que l'utilisateur est connecté.
+
+`GET /users/me/mail/inbox` fusionne les boîtes de réception de tous les comptes.
+
+### Gmail par OAuth
+
+Avec `GMAIL_OAUTH_ENABLED=true`, un compte Gmail ou Google Workspace se connecte avec Google, sans mot de passe d'application : le client OAuth et la redirect URI de Google Agenda sont réutilisés, et les mails passent par IMAP et SMTP avec un jeton (XOAUTH2), comme dans Thunderbird. Le scope `https://mail.google.com/` est *restreint* : ajoutez-le à l'écran de consentement de la Google Cloud Console ; tant que l'app n'est pas validée par Google (audit de sécurité), seuls les comptes testeurs peuvent se connecter. Sans cette variable, la détection propose l'IMAP avec mot de passe d'application.
+
+### Outlook (mails et agenda)
+
+Une seule App Registration sert aux mails et à Outlook Calendar ; l'utilisateur les connecte séparément, avec la même redirect URI.
+
+Configuration :
+
+1. Dans Microsoft Entra ID, créez une *App Registration* ouverte aux comptes professionnels et personnels, avec la redirect URI `OUTLOOK_REDIRECT_URI` (type Web) et un client secret.
+2. Ajoutez les permissions déléguées Microsoft Graph : `openid`, `email`, `profile`, `offline_access`, `User.Read`, `Mail.ReadWrite`, `Mail.Send` et `Calendars.ReadWrite`.
+3. Renseignez `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` et `OUTLOOK_REDIRECT_URI`.
+
+Temps réel : avec `OUTLOOK_WEBHOOK_URL` (URL HTTPS publique de `/api/v1/integrations/outlook/webhook`), Graph notifie le serveur à chaque changement et les abonnements sont renouvelés toutes les heures. Sans elle (en local), la boîte de réception est relevée chaque minute pour les utilisateurs connectés. Dans les deux cas, le front reçoit `mail:received` et `mail:changed` par Socket.IO.
 
 ## Rôles et permissions
 
@@ -85,11 +110,11 @@ src/
 ├── config/       # env, base de données, CORS
 ├── docs/         # OpenAPI et page Scalar
 ├── drizzle/      # migrations SQL
-├── jobs/         # tâches planifiées (rappels, digests, synchro Google)
+├── jobs/         # tâches planifiées (rappels, digests, synchro des agendas, relève Outlook, IDLE IMAP)
 ├── lib/          # permissions, Cloudinary, Resend, Web Push, temps réel, révocation de sessions
 ├── middlewares/  # auth, erreurs, rate limit, validation, uploads
 ├── models/       # schémas Drizzle
-├── modules/      # auth, users, sessions, workspaces, tasks, events, chat, notifications, integrations…
+├── modules/      # auth, users, sessions, workspaces, tasks, events, chat, notifications, integrations, mail…
 ├── socket/       # serveur Socket.IO, présence
 └── utils/        # jwt, otp, cookies, pkce
 ```

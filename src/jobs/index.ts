@@ -1,7 +1,9 @@
 import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
-import { runCalendarSyncs } from "@/modules/integrations/google/google.sync";
-import { purgeExpiredOauthStates } from "@/modules/integrations/integrations.service";
+import { runCalendarSyncs } from "@/modules/integrations/calendar/calendar.sync";
+import { purgeExpiredOauthStates } from "@/modules/integrations/oauth-state";
+import { syncImapWatchers } from "@/modules/mail/providers/imap/imap.realtime";
+import { pollMailboxes, renewMailSubscriptions } from "@/modules/mail/providers/outlook/outlook.realtime";
 import {
   purgeOldNotifications,
   runDailyDigests,
@@ -23,6 +25,9 @@ const JOBS: Job[] = [
   },
   { name: "google-calendar-sync", run: runCalendarSyncs, every: 1 },
   { name: "oauth-state-purge", run: purgeExpiredOauthStates, every: 60 },
+  { name: "outlook-mail-poll", run: pollMailboxes, every: 1 },
+  { name: "outlook-mail-subscriptions", run: renewMailSubscriptions, every: 60 },
+  { name: "imap-mail-watchers", run: syncImapWatchers, every: 1 },
 ];
 
 let timer: ReturnType<typeof setInterval> | null = null;

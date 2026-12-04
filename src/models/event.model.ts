@@ -24,7 +24,7 @@ export const eventStatusEnum = pgEnum("event_status", [
   "cancelled",
 ]);
 
-export const eventSourceEnum = pgEnum("event_source", ["avenoir", "google"]);
+export const eventSourceEnum = pgEnum("event_source", ["avenoir", "google", "outlook"]);
 
 export const events = pgTable(
   "events",

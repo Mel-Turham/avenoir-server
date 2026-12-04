@@ -11,7 +11,9 @@ import {
 } from "drizzle-orm/pg-core";
 import { users } from "@/models/user.model";
 
-export const integrationProviderEnum = pgEnum("integration_provider", ["google"]);
+export const integrationProviderEnum = pgEnum("integration_provider", ["google", "outlook"]);
+
+export const oauthPurposeEnum = pgEnum("oauth_purpose", ["calendar", "mail"]);
 
 export const integrationStatusEnum = pgEnum("integration_status", [
   "active",
@@ -96,6 +98,7 @@ export const oauthStates = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     provider: integrationProviderEnum().notNull(),
+    purpose: oauthPurposeEnum().notNull().default("calendar"),
     codeVerifier: text("code_verifier").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })

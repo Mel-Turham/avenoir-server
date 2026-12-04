@@ -8,6 +8,7 @@ import {
   eventStatusEnum,
   integrationStatusEnum,
   invitationStatusEnum,
+  mailProviderEnum,
   taskColumnIconEnum,
   taskPriorityEnum,
   timeFormatEnum,
@@ -17,6 +18,7 @@ import {
   workspaceRoleEnum,
 } from "@/models";
 import { PERMISSIONS } from "@/lib/permissions";
+import { MAIL_BRANDS } from "@/modules/mail/mail.brands";
 
 const color = z.enum(userColorEnum.enumValues);
 const dateTime = z.iso.datetime();
@@ -391,7 +393,7 @@ export const notificationSchema = z.object({
     .describe("Contenu propre à chaque `kind` (tâche, conversation, invitation…)"),
 });
 
-export const googleIntegrationSchema = z.object({
+export const calendarIntegrationSchema = z.object({
   available: z.boolean().describe("L'intégration est configurée sur le serveur"),
   connected: z.boolean(),
   accountEmail: z.email().optional(),
@@ -403,7 +405,7 @@ export const googleIntegrationSchema = z.object({
     .object({ name: z.string() })
     .nullable()
     .optional()
-    .describe("Agenda « Avenoir » créé dans Google pour y exporter les événements"),
+    .describe("Agenda « Avenoir » créé chez le fournisseur pour y exporter les événements"),
   connectedAt: dateTime.optional(),
   calendars: z
     .array(
@@ -417,3 +419,132 @@ export const googleIntegrationSchema = z.object({
     )
     .optional(),
 });
+
+const mailServerSchema = z.object({
+  host: z.string(),
+  port: z.int(),
+  security: z.enum(["tls", "starttls"]),
+});
+
+const mailBrandKey = z
+  .enum(MAIL_BRANDS)
+  .describe("Fournisseur reconnu, pour afficher son logo ; `other` si inconnu");
+
+export const mailAccountSchema = z.object({
+  id: z.uuid(),
+  provider: z.enum(mailProviderEnum.enumValues).describe("`outlook` : Microsoft Graph ; `gmail` : API Gmail ; `imap` : IMAP/SMTP"),
+  email: z.email(),
+  displayName: z.string().nullable(),
+  status: z.enum(integrationStatusEnum.enumValues),
+  lastError: z.string().nullable(),
+  realtime: z
+    .enum(["webhook", "polling", "idle"])
+    .describe("Comment les nouveaux mails arrivent : instantané (`webhook`, `idle`) ou relève chaque minute (`polling`)"),
+  brand: z.object({
+    key: mailBrandKey,
+    name: z.string().describe("Nom à afficher, par exemple « Gmail » ou « iCloud Mail »"),
+    appPasswordUrl: z
+      .url()
+      .nullable()
+      .describe("Page où créer un mot de passe d'application, à proposer quand le compte est `revoked`"),
+  }),
+  settings: z
+    .object({ username: z.string(), imap: mailServerSchema, smtp: mailServerSchema })
+    .nullable()
+    .describe("Réglages de connexion des comptes `imap` (sans le mot de passe), `null` pour les autres"),
+  connectedAt: dateTime,
+});
+
+const mailAddressSchema = z.object({
+  name: z.string().nullable(),
+  email: z.email(),
+});
+
+const mailImportance = z.enum(["low", "normal", "high"]);
+
+export const mailSummarySchema = z.object({
+  id: z.string().describe("Identifiant opaque du mail, stable tant qu'il reste dans le même dossier"),
+  conversationId: z.string().nullable(),
+  folderId: z.string().nullable(),
+  subject: z.string(),
+  preview: z.string().describe("Début du texte, sans mise en forme"),
+  from: mailAddressSchema.nullable(),
+  to: z.array(mailAddressSchema),
+  receivedAt: dateTime.nullable(),
+  sentAt: dateTime.nullable(),
+  isRead: z.boolean(),
+  isDraft: z.boolean(),
+  hasAttachments: z.boolean(),
+  flagged: z.boolean(),
+  importance: mailImportance,
+  webLink: z.url().nullable().describe("Ouvre le mail dans Outlook sur le web"),
+});
+
+export const unifiedMailSchema = mailSummarySchema.extend({
+  accountId: z.uuid().describe("Compte auquel appartient le mail, pour les routes `/users/me/mail/accounts/:accountId/...`"),
+});
+
+export const mailAttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  contentType: z.string(),
+  size: z.int(),
+  isInline: z.boolean(),
+  kind: z
+    .enum(["file", "item", "reference"])
+    .describe("`file` : fichier ; `item` : mail joint (téléchargé en .eml) ; `reference` : lien OneDrive, non téléchargeable"),
+});
+
+export const mailMessageSchema = mailSummarySchema.extend({
+  cc: z.array(mailAddressSchema),
+  bcc: z.array(mailAddressSchema),
+  replyTo: z.array(mailAddressSchema),
+  body: z.object({
+    html: z.string().describe("HTML nettoyé côté serveur, à afficher dans une iframe `sandbox`"),
+    remoteImagesBlocked: z
+      .boolean()
+      .describe("Des images distantes ont été retirées ; rechargez avec `images=true` pour les afficher"),
+  }),
+  attachments: z.array(mailAttachmentSchema),
+});
+
+export const mailFolderSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: z.enum(["inbox", "drafts", "sent", "deleted", "junk", "archive"]).nullable(),
+  parentId: z.string().nullable(),
+  childCount: z.int(),
+  unreadCount: z.int(),
+  totalCount: z.int(),
+});
+
+export const mailDiscoverySchema = z.discriminatedUnion("method", [
+  z.object({
+    method: z.literal("oauth").describe("Connexion par le fournisseur : appelez `connectPath` puis redirigez vers l'URL renvoyée"),
+    provider: z.enum(["outlook", "gmail"]),
+    connectPath: z.string().describe("Route à appeler en `POST` pour obtenir l'URL de consentement"),
+    available: z.boolean().describe("Ce type de compte est configuré sur le serveur"),
+    email: z.email(),
+    providerName: z.string(),
+    brand: mailBrandKey,
+  }),
+  z.object({
+    method: z.literal("password").describe("Connexion IMAP/SMTP avec mot de passe"),
+    provider: z.enum(["imap"]),
+    available: z.boolean().describe("Ce type de compte est configuré sur le serveur"),
+    email: z.email(),
+    providerName: z.string().nullable(),
+    brand: mailBrandKey,
+    username: z.string().describe("Identifiant à proposer, modifiable"),
+    imap: mailServerSchema,
+    smtp: mailServerSchema,
+    source: z
+      .enum(["known", "autoconfig", "ispdb", "srv", "guess"])
+      .describe("D'où vient la configuration ; `guess` est une supposition à confirmer par l'utilisateur"),
+    verified: z.boolean(),
+    appPassword: z
+      .object({ url: z.url() })
+      .nullable()
+      .describe("Ce fournisseur exige un mot de passe d'application : lien vers la page où le créer"),
+  }),
+]);

@@ -13,13 +13,20 @@ import {
   dashboardSchema,
   errorSchema,
   eventSchema,
-  googleIntegrationSchema,
+  calendarIntegrationSchema,
+  mailAttachmentSchema,
+  mailDiscoverySchema,
+  mailFolderSchema,
+  mailMessageSchema,
+  mailSummarySchema,
+  unifiedMailSchema,
   invitationSchema,
   memberSchema,
   membershipSchema,
   memberStatsSchema,
   messageSchema,
   notificationSchema,
+  mailAccountSchema,
   paginationSchema,
   receivedInvitationSchema,
   sessionSchema,
@@ -108,6 +115,23 @@ import {
   calendarSelectionSchema,
   disconnectQuerySchema,
 } from "@/modules/integrations/integrations.schema";
+import {
+  accountParamsSchema as mailAccountParamsSchema,
+  attachmentParamsSchema as mailAttachmentParamsSchema,
+  createAccountSchema as mailCreateAccountSchema,
+  deleteMessageQuerySchema as mailDeleteQuerySchema,
+  discoverSchema as mailDiscoverSchema,
+  foldersQuerySchema as mailFoldersQuerySchema,
+  forwardMessageSchema as mailForwardSchema,
+  listMessagesQuerySchema as mailListQuerySchema,
+  messageParamsSchema as mailParamsSchema,
+  messageQuerySchema as mailMessageQuerySchema,
+  replyMessageSchema as mailReplySchema,
+  sendMessageSchema as mailSendSchema,
+  unifiedInboxQuerySchema as mailUnifiedQuerySchema,
+  updateAccountSchema as mailUpdateAccountSchema,
+  updateMessageSchema as mailUpdateSchema,
+} from "@/modules/mail/mail.schema";
 import { REFRESH_COOKIE } from "@/utils/cookies";
 
 type JsonSchema = Record<string, unknown>;
@@ -143,7 +167,14 @@ const COMPONENTS = {
   Message: messageSchema,
   Attachment: attachmentSchema,
   Notification: notificationSchema,
-  GoogleIntegration: googleIntegrationSchema,
+  CalendarIntegration: calendarIntegrationSchema,
+  MailAccount: mailAccountSchema,
+  MailDiscovery: mailDiscoverySchema,
+  MailSummary: mailSummarySchema,
+  UnifiedMail: unifiedMailSchema,
+  MailMessage: mailMessageSchema,
+  MailFolder: mailFolderSchema,
+  MailAttachment: mailAttachmentSchema,
   Pagination: paginationSchema,
   Error: errorSchema,
 } as const;
@@ -174,7 +205,7 @@ const ERRORS: Record<number, string> = {
   413: "Fichier trop volumineux",
   422: "Données invalides, détail par champ dans `errors`",
   429: "Trop de requêtes",
-  502: "Échec de l'envoi vers Cloudinary",
+  502: "Échec du service externe (Cloudinary, Microsoft Graph)",
   503: "Service non configuré sur le serveur",
 };
 
@@ -193,6 +224,7 @@ type Operation = {
     field: string;
     description: string;
     extra?: Record<string, JsonSchema>;
+    required?: string[];
   };
   ok: { status?: number; description: string; schema?: JsonSchema };
   errors?: number[];
@@ -228,7 +260,7 @@ const requestBody = (op: Operation) => {
               },
               ...op.upload.extra,
             },
-            required: [op.upload.field],
+            required: op.upload.required ?? [op.upload.field],
           },
         },
       },
@@ -1646,8 +1678,8 @@ const operations: Operation[] = [
     summary: "État des intégrations",
     auth: true,
     ok: {
-      description: "État de Google Agenda",
-      schema: success({ google: ref("GoogleIntegration") }),
+      description: "État de Google Agenda et d'Outlook Calendar",
+      schema: success({ google: ref("CalendarIntegration"), outlook: ref("CalendarIntegration") }),
     },
   },
   {
@@ -1673,7 +1705,7 @@ const operations: Operation[] = [
     body: calendarSelectionSchema,
     ok: {
       description: "État mis à jour",
-      schema: success({ google: ref("GoogleIntegration") }),
+      schema: success({ google: ref("CalendarIntegration"), outlook: ref("CalendarIntegration") }),
     },
     errors: [404],
   },
@@ -1702,6 +1734,325 @@ const operations: Operation[] = [
     auth: true,
     query: disconnectQuerySchema,
     ok: { status: 204, description: "Intégration supprimée" },
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/calendar/connect",
+    tag: "Intégrations",
+    summary: "Connecter Outlook Calendar",
+    description:
+      "Comptes Microsoft pro (Microsoft 365) et perso (Outlook.com, Hotmail). Renvoie l'URL de consentement Microsoft : redirigez le navigateur dessus (`window.location`). À la fin, Microsoft renvoie vers `/settings/integrations?outlookCalendar=connected` du front, ou `?outlookCalendar=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `failed`). Indépendant des comptes mail : connecter l'agenda n'ajoute pas de boîte mail.",
+    auth: true,
+    ok: {
+      description: "URL de consentement",
+      schema: success({ url: { type: "string", format: "uri" } }),
+    },
+    errors: [503],
+  },
+  {
+    method: "patch",
+    path: "/integrations/outlook/calendar/calendars",
+    tag: "Intégrations",
+    summary: "Choisir les agendas Outlook importés",
+    auth: true,
+    body: calendarSelectionSchema,
+    ok: {
+      description: "État mis à jour",
+      schema: success({ google: ref("CalendarIntegration"), outlook: ref("CalendarIntegration") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/calendar/sync",
+    tag: "Intégrations",
+    summary: "Synchroniser Outlook Calendar maintenant",
+    description:
+      "Lance une synchronisation en arrière-plan ; suivez `outlook.syncing` et `outlook.lastSyncedAt` avec `GET /integrations`. 6 appels par 10 minutes.",
+    auth: true,
+    ok: {
+      status: 202,
+      description: "Synchronisation lancée",
+      schema: success({ started: { const: true } }),
+    },
+    errors: [404, 409],
+  },
+  {
+    method: "delete",
+    path: "/integrations/outlook/calendar",
+    tag: "Intégrations",
+    summary: "Déconnecter Outlook Calendar",
+    description:
+      "Supprime les événements importés et les jetons enregistrés. Avec `removeCalendar=true` (par défaut), l'agenda « Avenoir » est aussi supprimé du compte Microsoft. Les comptes mail Outlook ne sont pas touchés.",
+    auth: true,
+    query: disconnectQuerySchema,
+    ok: { status: 204, description: "Intégration supprimée" },
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/connect",
+    tag: "Intégrations",
+    summary: "Connecter Outlook (mails)",
+    description:
+      "Ajoute un compte mail Microsoft (Microsoft 365 ou Outlook.com), ou reconnecte un compte déjà ajouté. Renvoie l'URL de consentement : redirigez le navigateur dessus (`window.location`). À la fin, Microsoft renvoie vers `/settings/integrations?outlook=connected&accountId=…` du front, ou `?outlook=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `too_many_accounts`, `already_connected`, `failed`). 5 comptes mail au plus par utilisateur.",
+    auth: true,
+    ok: {
+      description: "URL de consentement",
+      schema: success({ url: { type: "string", format: "uri" } }),
+    },
+    errors: [409, 503],
+  },
+  {
+    method: "post",
+    path: "/integrations/google/mail/connect",
+    tag: "Intégrations",
+    summary: "Connecter Gmail",
+    description:
+      "Ajoute un compte Gmail ou Google Workspace par OAuth Google, sans mot de passe d'application ; les mails passent ensuite par IMAP et SMTP avec un jeton (XOAUTH2). Renvoie l'URL de consentement : redirigez le navigateur dessus. À la fin, Google renvoie vers `/settings/integrations?gmail=connected&accountId=…` du front, ou `?gmail=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `too_many_accounts`, `already_connected`, `failed`). `503` tant que le serveur ne l'a pas activé : utilisez alors la connexion par mot de passe d'application proposée par `POST /users/me/mail/discover`.",
+    auth: true,
+    ok: {
+      description: "URL de consentement",
+      schema: success({ url: { type: "string", format: "uri" } }),
+    },
+    errors: [409, 503],
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/webhook",
+    tag: "Intégrations",
+    summary: "Notifications Microsoft Graph",
+    description:
+      "Appelée par Microsoft Graph, pas par le front. Avec `?validationToken=…`, renvoie le token en `text/plain` (validation de l'abonnement). Sinon, accepte les notifications de changement et répond `202` tout de suite.",
+    ok: { status: 202, description: "Notifications acceptées" },
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/discover",
+    tag: "Mails",
+    summary: "Détecter la configuration d'une adresse",
+    description:
+      "Première étape de l'ajout d'un compte, comme dans Thunderbird. À partir de l'adresse, le serveur cherche où est hébergée la boîte : domaines connus, enregistrements MX (Microsoft 365, Google Workspace), autoconfig du domaine, base de Thunderbird, enregistrements SRV, puis supposition. `method: oauth` : connectez avec le bouton du fournisseur. `method: password` : demandez le mot de passe et affichez les serveurs trouvés, modifiables. `422` si aucun serveur n'est trouvé : proposez la configuration manuelle. 30 appels par 10 minutes.",
+    auth: true,
+    body: mailDiscoverSchema,
+    ok: { description: "Configuration trouvée", schema: success({ discovery: ref("MailDiscovery") }) },
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/accounts",
+    tag: "Mails",
+    summary: "Lister les comptes mail",
+    description:
+      "Comptes connectés par l'utilisateur, du plus ancien au plus récent. `providers` indique les types de comptes que le serveur sait connecter.",
+    auth: true,
+    ok: {
+      description: "Comptes mail",
+      schema: success({
+        accounts: arrayOf("MailAccount"),
+        maxAccounts: { type: "integer" },
+        providers: {
+          type: "object",
+          additionalProperties: { type: "object", properties: { available: { type: "boolean" } } },
+        },
+      }),
+    },
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/inbox",
+    tag: "Mails",
+    summary: "Boîte de réception unifiée",
+    description:
+      "Les boîtes de réception de tous les comptes, fusionnées du plus récent au plus ancien. Chaque mail porte son `accountId` : ouvrez-le, répondez ou déplacez-le avec les routes du compte. Passez `nextCursor` dans `cursor` pour la page suivante. Un compte qui ne répond pas n'empêche pas les autres : il apparaît dans `errors` (un compte dont l'accès a été retiré passe aussi en `revoked`). Pas de recherche ici : elle se fait par compte.",
+    auth: true,
+    query: mailUnifiedQuerySchema,
+    ok: {
+      description: "Mails de tous les comptes",
+      schema: success({
+        messages: arrayOf("UnifiedMail"),
+        nextCursor: { type: ["string", "null"] },
+        errors: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { accountId: { type: "string", format: "uuid" }, message: { type: "string" } },
+            required: ["accountId", "message"],
+          },
+        },
+      }),
+    },
+    errors: [422],
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/accounts",
+    tag: "Mails",
+    summary: "Connecter un compte IMAP/SMTP",
+    description:
+      "Deuxième étape de l'ajout, après `POST /users/me/mail/discover` quand `method` vaut `password`. Le serveur se connecte réellement en IMAP puis en SMTP avant d'enregistrer le compte ; le mot de passe est chiffré et ne sera jamais renvoyé. `username` vaut l'adresse par défaut. Ports acceptés : IMAP 993 (`tls`) ou 143 (`starttls`), SMTP 465 (`tls`) ou 587 (`starttls`). `422` si la connexion échoue : le message dit quel serveur a refusé et pourquoi (mot de passe, mot de passe d'application exigé, serveur injoignable, certificat invalide). `409` si l'adresse est déjà connectée ou si la limite de comptes est atteinte. 10 essais par 15 minutes.",
+    auth: true,
+    body: mailCreateAccountSchema,
+    ok: { status: 201, description: "Compte connecté", schema: success({ account: ref("MailAccount") }) },
+    errors: [409, 422, 429],
+  },
+  {
+    method: "patch",
+    path: "/users/me/mail/accounts/:accountId",
+    tag: "Mails",
+    summary: "Modifier un compte mail",
+    description:
+      "`displayName` se modifie pour tous les comptes. Pour un compte `imap`, on peut aussi changer `username`, `password`, `imap` et `smtp` (préremplis depuis `settings`) : `password` est alors obligatoire et la connexion est testée avant l'enregistrement. C'est ainsi qu'on reconnecte un compte passé en `revoked`. 10 essais par 15 minutes.",
+    auth: true,
+    params: mailAccountParamsSchema,
+    body: mailUpdateAccountSchema,
+    ok: { description: "Compte modifié", schema: success({ account: ref("MailAccount") }) },
+    errors: [404, 409, 422, 429],
+  },
+  {
+    method: "delete",
+    path: "/users/me/mail/accounts/:accountId",
+    tag: "Mails",
+    summary: "Retirer un compte mail",
+    description:
+      "Supprime les identifiants enregistrés et l'abonnement aux notifications. Les mails restent sur le serveur du fournisseur.",
+    auth: true,
+    params: mailAccountParamsSchema,
+    ok: { status: 204, description: "Compte retiré" },
+    errors: [404],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/accounts/:accountId/folders",
+    tag: "Mails",
+    summary: "Lister les dossiers",
+    description: "Dossiers de premier niveau, ou sous-dossiers de `parentId`. Les dossiers standards viennent en premier.",
+    auth: true,
+    params: mailAccountParamsSchema,
+    query: mailFoldersQuerySchema,
+    ok: { description: "Dossiers", schema: success({ folders: arrayOf("MailFolder") }) },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/accounts/:accountId/messages",
+    tag: "Mails",
+    summary: "Lister les mails d'un dossier",
+    description:
+      "Du plus récent au plus ancien. `folder` accepte un identifiant de dossier ou un nom standard (`inbox`, `drafts`, `sentitems`, `deleteditems`, `junkemail`, `archive`). Pour la page suivante, renvoyez `nextCursor` dans `cursor` (`null` à la fin). `search` cherche dans l'objet, le corps et les adresses ; il ne se combine pas avec `unread`.",
+    auth: true,
+    params: mailAccountParamsSchema,
+    query: mailListQuerySchema,
+    ok: {
+      description: "Mails",
+      schema: success({ messages: arrayOf("MailSummary"), nextCursor: { type: ["string", "null"] } }),
+    },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId",
+    tag: "Mails",
+    summary: "Lire un mail",
+    description:
+      "Le corps est du HTML nettoyé, avec les images intégrées déjà incluses. Les images distantes sont retirées sauf avec `images=true`. Lire un mail ne le marque pas comme lu : utilisez `PATCH`.",
+    auth: true,
+    params: mailParamsSchema,
+    query: mailMessageQuerySchema,
+    ok: { description: "Mail complet", schema: success({ message: ref("MailMessage") }) },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "patch",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId",
+    tag: "Mails",
+    summary: "Marquer, signaler ou déplacer un mail",
+    auth: true,
+    params: mailParamsSchema,
+    body: mailUpdateSchema,
+    ok: { description: "Mail mis à jour", schema: success({ message: ref("MailSummary") }) },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "delete",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId",
+    tag: "Mails",
+    summary: "Supprimer un mail",
+    description: "Déplace le mail dans « Éléments supprimés ». Avec `permanent=true`, il est supprimé définitivement.",
+    auth: true,
+    params: mailParamsSchema,
+    query: mailDeleteQuerySchema,
+    ok: { status: 204, description: "Mail supprimé" },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId/attachments/:attachmentId",
+    tag: "Mails",
+    summary: "Télécharger une pièce jointe",
+    description:
+      "Renvoie le fichier brut avec `Content-Disposition: attachment`. Un mail joint est renvoyé au format `.eml`. Les liens OneDrive (`kind: reference`) ne se téléchargent pas.",
+    auth: true,
+    params: mailAttachmentParamsSchema,
+    ok: { description: "Contenu du fichier" },
+    errors: [404, 409, 502, 503],
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/accounts/:accountId/messages",
+    tag: "Mails",
+    summary: "Envoyer un mail",
+    description:
+      "`multipart/form-data` : le champ `message` contient le JSON du mail, `files` les pièces jointes (facultatives). Le HTML envoyé est nettoyé. Le mail est enregistré dans « Éléments envoyés ».",
+    auth: true,
+    params: mailAccountParamsSchema,
+    upload: {
+      field: "files",
+      description: "Pièces jointes : 10 au plus, 25 Mo au total",
+      required: ["message"],
+      extra: {
+        message: { type: "string", contentMediaType: "application/json", contentSchema: toJson(mailSendSchema, "input") },
+      },
+    },
+    ok: { status: 202, description: "Mail envoyé", schema: success({ sent: { const: true } }) },
+    errors: [404, 409, 413, 502, 503],
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId/reply",
+    tag: "Mails",
+    summary: "Répondre à un mail",
+    description:
+      "Même format que l'envoi. Le texte est ajouté au-dessus du message cité. `replyAll: true` répond à tous les destinataires.",
+    auth: true,
+    params: mailParamsSchema,
+    upload: {
+      field: "files",
+      description: "Pièces jointes : 10 au plus, 25 Mo au total",
+      required: ["message"],
+      extra: {
+        message: { type: "string", contentMediaType: "application/json", contentSchema: toJson(mailReplySchema, "input") },
+      },
+    },
+    ok: { status: 202, description: "Réponse envoyée", schema: success({ sent: { const: true } }) },
+    errors: [404, 409, 413, 502, 503],
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/accounts/:accountId/messages/:messageId/forward",
+    tag: "Mails",
+    summary: "Transférer un mail",
+    description: "Même format que l'envoi. Les pièces jointes d'origine sont conservées.",
+    auth: true,
+    params: mailParamsSchema,
+    upload: {
+      field: "files",
+      description: "Pièces jointes : 10 au plus, 25 Mo au total",
+      required: ["message"],
+      extra: {
+        message: { type: "string", contentMediaType: "application/json", contentSchema: toJson(mailForwardSchema, "input") },
+      },
+    },
+    ok: { status: 202, description: "Mail transféré", schema: success({ sent: { const: true } }) },
+    errors: [404, 409, 413, 502, 503],
   },
 ];
 

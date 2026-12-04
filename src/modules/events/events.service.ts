@@ -19,7 +19,7 @@ import {
   endsAfterStart,
   type UpdateEventInput,
 } from "@/modules/events/events.schema";
-import { scheduleCalendarExport } from "@/modules/integrations/google/google.sync";
+import { scheduleCalendarExport } from "@/modules/integrations/calendar/calendar.sync";
 import { getAccess } from "@/modules/workspaces/workspaces.service";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];

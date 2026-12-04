@@ -1,41 +1,54 @@
-import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
-import { openSecret, sealSecret } from "@/lib/secret-box";
-import { calendarIntegrations, externalCalendars, oauthStates } from "@/models";
+import { sealSecret } from "@/lib/secret-box";
+import { type CalendarIntegration, calendarIntegrations, externalCalendars } from "@/models";
+import type { CalendarProviderName } from "@/modules/integrations/calendar/calendar.provider";
+import { calendarProvider, syncIntegration } from "@/modules/integrations/calendar/calendar.sync";
 import {
   buildCalendarAuthUrl,
   exchangeCalendarCode,
   GoogleApiError,
-  googleApi,
-  googleCalendarEnabled,
-  revokeGoogleToken,
 } from "@/modules/integrations/google/google.client";
-import { syncIntegration } from "@/modules/integrations/google/google.sync";
 import type { CalendarSelectionInput } from "@/modules/integrations/integrations.schema";
-import { generateCodeChallenge, generateCodeVerifier, generateToken, hashToken } from "@/utils";
+import { CallbackError, createOauthState } from "@/modules/integrations/oauth-state";
+import {
+  buildOutlookAuthUrl,
+  CALENDAR_SCOPE_SET,
+  exchangeOutlookCode,
+  fetchOutlookProfile,
+  OutlookApiError,
+} from "@/modules/mail/providers/outlook/outlook.client";
 
-const STATE_TTL_MS = 10 * 60 * 1000;
-const NOT_CONNECTED = "Google Calendar n'est pas connecté.";
+type Grant = {
+  accountId: string;
+  accountEmail: string | null;
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: Date;
+  scopes: string;
+};
 
-const assertEnabled = () => {
-  if (!googleCalendarEnabled) {
-    throw new HttpError(503, "L'intégration Google Calendar n'est pas configurée sur le serveur.");
+const notConnected = (provider: CalendarProviderName) => `${calendarProvider(provider).label} n'est pas connecté.`;
+
+const assertEnabled = (provider: CalendarProviderName) => {
+  const target = calendarProvider(provider);
+  if (!target.enabled()) {
+    throw new HttpError(503, `L'intégration ${target.label} n'est pas configurée sur le serveur.`);
   }
 };
 
-const findIntegration = (userId: string) =>
+const findIntegration = (userId: string, provider: CalendarProviderName) =>
   db.query.calendarIntegrations.findFirst({
-    where: and(eq(calendarIntegrations.userId, userId), eq(calendarIntegrations.provider, "google")),
+    where: and(eq(calendarIntegrations.userId, userId), eq(calendarIntegrations.provider, provider)),
   });
 
 const kickSync = (integrationId: string) => {
-  syncIntegration(integrationId).catch((err) => logger.error({ err }, "Synchronisation Google échouée"));
+  syncIntegration(integrationId).catch((err) => logger.error({ err }, "Synchronisation d'agenda échouée"));
 };
 
-export const integrationsStatusService = async (userId: string) => {
-  const integration = await findIntegration(userId);
+const statusOf = async (provider: CalendarProviderName, integration: CalendarIntegration | undefined) => {
   const calendars = integration
     ? await db
         .select()
@@ -44,82 +57,49 @@ export const integrationsStatusService = async (userId: string) => {
         .orderBy(desc(externalCalendars.primary), asc(externalCalendars.name))
     : [];
   return {
-    google: {
-      available: googleCalendarEnabled,
-      connected: Boolean(integration),
-      ...(integration
-        ? {
-            accountEmail: integration.accountEmail,
-            status: integration.status,
-            lastSyncedAt: integration.lastSyncedAt,
-            lastError: integration.lastError,
-            syncing: Boolean(integration.syncStartedAt),
-            exportCalendar: integration.exportCalendarId ? { name: "Avenoir" } : null,
-            connectedAt: integration.createdAt,
-            calendars: calendars.map((c) => ({
-              id: c.id,
-              name: c.name,
-              color: c.color,
-              primary: c.primary,
-              selected: c.selected,
-            })),
-          }
-        : {}),
-    },
+    available: calendarProvider(provider).enabled(),
+    connected: Boolean(integration),
+    ...(integration
+      ? {
+          accountEmail: integration.accountEmail,
+          status: integration.status,
+          lastSyncedAt: integration.lastSyncedAt,
+          lastError: integration.lastError,
+          syncing: Boolean(integration.syncStartedAt),
+          exportCalendar: integration.exportCalendarId ? { name: "Avenoir" } : null,
+          connectedAt: integration.createdAt,
+          calendars: calendars.map((c) => ({
+            id: c.id,
+            name: c.name,
+            color: c.color,
+            primary: c.primary,
+            selected: c.selected,
+          })),
+        }
+      : {}),
   };
 };
 
-export const startGoogleConnectService = async (userId: string) => {
-  assertEnabled();
-  await db.delete(oauthStates).where(lt(oauthStates.expiresAt, new Date()));
-  const state = generateToken();
-  const binding = generateToken();
-  const verifier = generateCodeVerifier();
-  await db.insert(oauthStates).values({
-    stateHash: hashToken(state),
-    bindingHash: hashToken(binding),
-    userId,
-    provider: "google",
-    codeVerifier: sealSecret(verifier),
-    expiresAt: new Date(Date.now() + STATE_TTL_MS),
-  });
-  return { url: buildCalendarAuthUrl(state, generateCodeChallenge(verifier)), binding, ttlMs: STATE_TTL_MS };
+export const integrationsStatusService = async (userId: string) => {
+  const [google, outlook] = await Promise.all([findIntegration(userId, "google"), findIntegration(userId, "outlook")]);
+  return {
+    google: await statusOf("google", google),
+    outlook: await statusOf("outlook", outlook),
+  };
 };
 
-export type CallbackFailure = "denied" | "expired" | "invalid_state" | "missing_scopes" | "failed";
+export const startCalendarConnectService = async (userId: string, provider: CalendarProviderName) => {
+  assertEnabled(provider);
+  const { state, binding, codeChallenge, ttlMs } = await createOauthState(userId, provider, "calendar");
+  const url =
+    provider === "google"
+      ? buildCalendarAuthUrl(state, codeChallenge)
+      : buildOutlookAuthUrl(state, codeChallenge, CALENDAR_SCOPE_SET);
+  return { url, binding, ttlMs };
+};
 
-export class CallbackError extends Error {
-  constructor(public readonly reason: CallbackFailure) {
-    super(reason);
-  }
-}
-
-export const completeGoogleConnectService = async (input: {
-  state: string;
-  code: string;
-  binding: string | undefined;
-}) => {
-  assertEnabled();
-  const [stored] = await db
-    .delete(oauthStates)
-    .where(eq(oauthStates.stateHash, hashToken(input.state)))
-    .returning();
-  if (!stored) throw new CallbackError("invalid_state");
-  if (stored.expiresAt < new Date()) throw new CallbackError("expired");
-  if (!input.binding || hashToken(input.binding) !== stored.bindingHash) {
-    throw new CallbackError("invalid_state");
-  }
-
-  let grant: Awaited<ReturnType<typeof exchangeCalendarCode>>;
-  try {
-    grant = await exchangeCalendarCode(input.code, openSecret(stored.codeVerifier));
-  } catch (err) {
-    if (err instanceof GoogleApiError && err.reason === "missing_scopes") throw new CallbackError("missing_scopes");
-    logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Google Calendar échouée");
-    throw new CallbackError("failed");
-  }
-
-  const existing = await findIntegration(stored.userId);
+const saveIntegration = async (userId: string, provider: CalendarProviderName, grant: Grant) => {
+  const existing = await findIntegration(userId, provider);
   const values = {
     accountId: grant.accountId,
     accountEmail: grant.accountEmail,
@@ -138,24 +118,57 @@ export const completeGoogleConnectService = async (input: {
     integrationId = existing.id;
   } else {
     if (existing) {
-      await revokeGoogleToken(existing);
+      await calendarProvider(provider).revoke(existing);
       await db.delete(calendarIntegrations).where(eq(calendarIntegrations.id, existing.id));
     }
     const [created] = await db
       .insert(calendarIntegrations)
-      .values({ userId: stored.userId, provider: "google", ...values })
+      .values({ userId, provider, ...values })
       .returning({ id: calendarIntegrations.id });
-    if (!created) throw new CallbackError("failed");
+    if (!created) throw new CallbackError("failed", "calendar");
     integrationId = created.id;
   }
-
   kickSync(integrationId);
-  return { userId: stored.userId };
 };
 
-export const updateCalendarSelectionService = async (userId: string, { calendars }: CalendarSelectionInput) => {
-  const integration = await findIntegration(userId);
-  if (!integration) throw new HttpError(404, NOT_CONNECTED);
+export const completeGoogleCalendarConnect = async (stored: { userId: string; codeVerifier: string }, code: string) => {
+  assertEnabled("google");
+  let grant: Grant;
+  try {
+    grant = await exchangeCalendarCode(code, stored.codeVerifier);
+  } catch (err) {
+    if (err instanceof GoogleApiError && err.reason === "missing_scopes") {
+      throw new CallbackError("missing_scopes", "calendar");
+    }
+    logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Google Calendar échouée");
+    throw new CallbackError("failed", "calendar");
+  }
+  await saveIntegration(stored.userId, "google", grant);
+};
+
+export const completeOutlookCalendarConnect = async (stored: { userId: string; codeVerifier: string }, code: string) => {
+  let grant: Grant;
+  try {
+    const exchanged = await exchangeOutlookCode(code, stored.codeVerifier, CALENDAR_SCOPE_SET);
+    const profile = await fetchOutlookProfile(exchanged.accessToken).catch(() => null);
+    grant = { ...exchanged, accountEmail: profile?.email ?? exchanged.accountEmail };
+  } catch (err) {
+    if (err instanceof OutlookApiError && err.code === "missing_scopes") {
+      throw new CallbackError("missing_scopes", "calendar");
+    }
+    logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Outlook Calendar échouée");
+    throw new CallbackError("failed", "calendar");
+  }
+  await saveIntegration(stored.userId, "outlook", grant);
+};
+
+export const updateCalendarSelectionService = async (
+  userId: string,
+  provider: CalendarProviderName,
+  { calendars }: CalendarSelectionInput,
+) => {
+  const integration = await findIntegration(userId, provider);
+  if (!integration) throw new HttpError(404, notConnected(provider));
   const ids = calendars.map((c) => c.id);
   const owned = await db
     .select({ id: externalCalendars.id })
@@ -178,11 +191,11 @@ export const updateCalendarSelectionService = async (userId: string, { calendars
   return integrationsStatusService(userId);
 };
 
-export const syncNowService = async (userId: string) => {
-  const integration = await findIntegration(userId);
-  if (!integration) throw new HttpError(404, NOT_CONNECTED);
+export const syncNowService = async (userId: string, provider: CalendarProviderName) => {
+  const integration = await findIntegration(userId, provider);
+  if (!integration) throw new HttpError(404, notConnected(provider));
   if (integration.status === "revoked") {
-    throw new HttpError(409, "L'accès Google a été révoqué. Reconnectez votre compte.");
+    throw new HttpError(409, `L'accès à ${calendarProvider(provider).label} a été révoqué. Reconnectez votre compte.`);
   }
   if (integration.status === "error") {
     await db
@@ -194,17 +207,21 @@ export const syncNowService = async (userId: string) => {
   return { started: true };
 };
 
-export const disconnectGoogleService = async (userId: string, removeCalendar: boolean) => {
-  const integration = await findIntegration(userId);
+export const disconnectCalendarService = async (
+  userId: string,
+  provider: CalendarProviderName,
+  removeCalendar: boolean,
+) => {
+  const integration = await findIntegration(userId, provider);
   if (!integration) return;
-  if (removeCalendar && integration.exportCalendarId && integration.status === "active") {
-    await googleApi(integration, `/calendars/${encodeURIComponent(integration.exportCalendarId)}`, {
-      method: "DELETE",
-    }).catch((err) => logger.warn({ err: err instanceof Error ? err.message : err }, "Suppression de l'agenda Avenoir échouée"));
+  const target = calendarProvider(provider);
+  if (removeCalendar && integration.exportCalendarId && integration.status === "active" && target.enabled()) {
+    await target
+      .deleteExportCalendar(integration, integration.exportCalendarId)
+      .catch((err) =>
+        logger.warn({ err: err instanceof Error ? err.message : err }, "Suppression de l'agenda Avenoir échouée"),
+      );
   }
-  await revokeGoogleToken(integration);
+  await target.revoke(integration);
   await db.delete(calendarIntegrations).where(eq(calendarIntegrations.id, integration.id));
 };
-
-export const purgeExpiredOauthStates = () =>
-  db.delete(oauthStates).where(lt(oauthStates.expiresAt, new Date()));

@@ -21,6 +21,7 @@ app.use(cors(corsOptions));
 if (docsEnabled) app.use("/api/docs", docsRouter);
 app.use(helmet());
 app.use(compression());
+app.use("/api/v1/integrations/outlook/webhook", json({ limit: "1mb" }));
 app.use(json({ limit: "10kb" }));
 
 app.use(urlencoded({ extended: true, limit: "10kb" }));

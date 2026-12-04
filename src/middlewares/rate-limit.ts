@@ -152,3 +152,31 @@ export const integrationSyncLimiter = createLimiter({
   message:
     "Synchronisation déjà demandée récemment, réessayez dans quelques minutes.",
 });
+
+export const mailWebhookLimiter = createLimiter({
+  windowMs: MIN,
+  limit: 1200,
+  keyGenerator: ipKey,
+  message: "Trop de notifications.",
+});
+
+export const mailSendLimiter = createLimiter({
+  windowMs: 10 * MIN,
+  limit: 30,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de mails envoyés, réessayez dans quelques minutes.",
+});
+
+export const mailAccountLimiter = createLimiter({
+  windowMs: 15 * MIN,
+  limit: 10,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de tentatives de connexion de compte mail, réessayez dans quelques minutes.",
+});
+
+export const mailDiscoverLimiter = createLimiter({
+  windowMs: 10 * MIN,
+  limit: 30,
+  keyGenerator: (req) => req.userId ?? ipKey(req),
+  message: "Trop de recherches de serveur mail, réessayez dans quelques minutes.",
+});
