@@ -14,6 +14,8 @@ import {
   testImapLogin,
   testSmtpLogin,
 } from "@/modules/mail/providers/imap/imap.connection";
+import { startImapWatcher, stopImapWatcher } from "@/modules/mail/providers/imap/imap.realtime";
+import { isOnline } from "@/socket/presence";
 
 const AUTH_HINT =
   "Vérifiez l'identifiant et le mot de passe. Si la double authentification est activée, utilisez un mot de passe d'application.";
@@ -113,6 +115,7 @@ export const createImapAccount = async (userId: string, input: CreateAccountInpu
       })
       .returning();
     if (!account) throw new HttpError(500, "Impossible d'enregistrer le compte mail.");
+    if (isOnline(userId)) startImapWatcher(account);
     return account;
   } catch (err) {
     if (isUniqueViolation(err)) throw new HttpError(409, DUPLICATE);
@@ -182,7 +185,11 @@ export const updateImapAccount = async (
       .where(and(eq(mailAccounts.id, account.id), eq(mailAccounts.userId, userId)))
       .returning();
     if (!updated) throw new HttpError(404, NOT_CONNECTED);
-    if (credentialsChanged) closeImap(account.id);
+    if (credentialsChanged) {
+      closeImap(account.id);
+      stopImapWatcher(account.id);
+      if (isOnline(userId)) startImapWatcher(updated);
+    }
     return updated;
   } catch (err) {
     if (isUniqueViolation(err)) throw new HttpError(409, DUPLICATE);

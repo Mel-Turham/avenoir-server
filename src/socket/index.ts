@@ -4,6 +4,7 @@ import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
 import { setRealtimeServer, userRoom } from "@/lib/realtime";
 import { registerChatHandlers } from "@/modules/chat/chat.socket";
+import { watchUserMailboxes } from "@/modules/mail/providers/imap/imap.realtime";
 import type { AppServer } from "@/socket/events";
 import {
   connectionCount,
@@ -57,6 +58,11 @@ export const createSocketServer = (httpServer: HttpServer) => {
     const cameOnline = trackConnect(userId);
     socket.join(userRoom(userId));
     scheduleExpiry(socket);
+    if (cameOnline) {
+      watchUserMailboxes(userId).catch((err) =>
+        logger.warn({ err: err instanceof Error ? err.message : err }, "Surveillance des boîtes mail impossible"),
+      );
+    }
 
     const workspaceRooms = userWorkspaceIds(userId)
       .then((ids) => {

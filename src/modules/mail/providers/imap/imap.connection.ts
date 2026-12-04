@@ -1,4 +1,4 @@
-import { AuthenticationFailure, ImapFlow } from "imapflow";
+import { AuthenticationFailure, ImapFlow, type ImapFlowOptions } from "imapflow";
 import nodemailer from "nodemailer";
 import { resolvePublicHost, UnsafeHostError } from "@/lib/network-guard";
 import { openSecret } from "@/lib/secret-box";
@@ -34,6 +34,9 @@ export class MailServerError extends Error {
     this.name = "MailServerError";
   }
 }
+
+export const IMAP_AUTH_MESSAGE =
+  "Le serveur mail a refusé l'identifiant ou le mot de passe. Mettez-le à jour pour reconnecter le compte.";
 
 const CONNECT_TIMEOUT_MS = 15_000;
 const IDLE_CLOSE_MS = 5 * 60_000;
@@ -109,7 +112,10 @@ const pin = async (endpoint: Endpoint, allowed: Record<number, MailSecurity>, se
   }
 };
 
-export const createImapClient = async (credentials: MailCredentials) => {
+export const createImapClient = async (
+  credentials: MailCredentials,
+  options: Pick<ImapFlowOptions, "maxIdleTime" | "autoIdleDelay"> = {},
+) => {
   const { imap } = credentials;
   const address = await pin(imap, ALLOWED_IMAP, "imap");
   return new ImapFlow({
@@ -125,6 +131,7 @@ export const createImapClient = async (credentials: MailCredentials) => {
     connectionTimeout: CONNECT_TIMEOUT_MS,
     greetingTimeout: CONNECT_TIMEOUT_MS,
     socketTimeout: 5 * 60_000,
+    ...options,
   });
 };
 
