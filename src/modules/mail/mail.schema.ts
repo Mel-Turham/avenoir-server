@@ -182,3 +182,19 @@ export const updateAccountSchema = z.strictObject({
   smtp: serverSchema(ALLOWED_SMTP, "SMTP").optional(),
 });
 export type UpdateAccountInput = z.infer<typeof updateAccountSchema>;
+
+export const unifiedInboxQuerySchema = z.strictObject({
+  unread: z.stringbool().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+  cursor: z.string().max(12_000).optional(),
+});
+export type UnifiedInboxQuery = z.infer<typeof unifiedInboxQuerySchema>;
+
+export const unifiedCursorSchema = z.record(
+  z.uuid(),
+  z.strictObject({
+    c: z.string().max(4096).nullable(),
+    s: z.int().min(0).max(50),
+  }),
+);
+export type UnifiedCursor = z.infer<typeof unifiedCursorSchema>;

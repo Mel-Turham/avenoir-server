@@ -19,6 +19,7 @@ import {
   mailFolderSchema,
   mailMessageSchema,
   mailSummarySchema,
+  unifiedMailSchema,
   invitationSchema,
   memberSchema,
   membershipSchema,
@@ -127,6 +128,7 @@ import {
   messageQuerySchema as mailMessageQuerySchema,
   replyMessageSchema as mailReplySchema,
   sendMessageSchema as mailSendSchema,
+  unifiedInboxQuerySchema as mailUnifiedQuerySchema,
   updateAccountSchema as mailUpdateAccountSchema,
   updateMessageSchema as mailUpdateSchema,
 } from "@/modules/mail/mail.schema";
@@ -169,6 +171,7 @@ const COMPONENTS = {
   MailAccount: mailAccountSchema,
   MailDiscovery: mailDiscoverySchema,
   MailSummary: mailSummarySchema,
+  UnifiedMail: unifiedMailSchema,
   MailMessage: mailMessageSchema,
   MailFolder: mailFolderSchema,
   MailAttachment: mailAttachmentSchema,
@@ -1801,6 +1804,20 @@ const operations: Operation[] = [
   },
   {
     method: "post",
+    path: "/integrations/google/mail/connect",
+    tag: "Intégrations",
+    summary: "Connecter Gmail",
+    description:
+      "Ajoute un compte Gmail ou Google Workspace par OAuth Google, sans mot de passe d'application ; les mails passent ensuite par IMAP et SMTP avec un jeton (XOAUTH2). Renvoie l'URL de consentement : redirigez le navigateur dessus. À la fin, Google renvoie vers `/settings/integrations?gmail=connected&accountId=…` du front, ou `?gmail=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `too_many_accounts`, `already_connected`, `failed`). `503` tant que le serveur ne l'a pas activé : utilisez alors la connexion par mot de passe d'application proposée par `POST /users/me/mail/discover`.",
+    auth: true,
+    ok: {
+      description: "URL de consentement",
+      schema: success({ url: { type: "string", format: "uri" } }),
+    },
+    errors: [409, 503],
+  },
+  {
+    method: "post",
     path: "/integrations/outlook/webhook",
     tag: "Intégrations",
     summary: "Notifications Microsoft Graph",
@@ -1838,6 +1855,32 @@ const operations: Operation[] = [
         },
       }),
     },
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/inbox",
+    tag: "Mails",
+    summary: "Boîte de réception unifiée",
+    description:
+      "Les boîtes de réception de tous les comptes, fusionnées du plus récent au plus ancien. Chaque mail porte son `accountId` : ouvrez-le, répondez ou déplacez-le avec les routes du compte. Passez `nextCursor` dans `cursor` pour la page suivante. Un compte qui ne répond pas n'empêche pas les autres : il apparaît dans `errors` (un compte dont l'accès a été retiré passe aussi en `revoked`). Pas de recherche ici : elle se fait par compte.",
+    auth: true,
+    query: mailUnifiedQuerySchema,
+    ok: {
+      description: "Mails de tous les comptes",
+      schema: success({
+        messages: arrayOf("UnifiedMail"),
+        nextCursor: { type: ["string", "null"] },
+        errors: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { accountId: { type: "string", format: "uuid" }, message: { type: "string" } },
+            required: ["accountId", "message"],
+          },
+        },
+      }),
+    },
+    errors: [422],
   },
   {
     method: "post",

@@ -68,6 +68,7 @@ const envSchema = z.object({
   GOOGLE_CALENDAR_REDIRECT_URI: blankAsUndefined(z.url().optional()),
   GOOGLE_CALENDAR_API_URL: z.url().default("https://www.googleapis.com/calendar/v3"),
   GOOGLE_REVOKE_URL: z.url().default("https://oauth2.googleapis.com/revoke"),
+  GMAIL_OAUTH_ENABLED: z.stringbool().default(false),
   INTEGRATIONS_ENCRYPTION_KEY: blankAsUndefined(z.string().optional()),
   MICROSOFT_CLIENT_ID: blankAsUndefined(z.string().optional()),
   MICROSOFT_CLIENT_SECRET: blankAsUndefined(z.string().optional()),

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { ImapFlow } from "imapflow";
 import { db } from "@/config/db";
 import { logger } from "@/lib/logger";
@@ -18,6 +18,7 @@ import { summarize } from "@/modules/mail/providers/imap/imap.summaries";
 import { isOnline } from "@/socket/presence";
 
 const INBOX = "INBOX";
+const WATCHED_PROVIDERS: MailAccount["provider"][] = ["imap", "gmail"];
 const MAX_WATCHERS = 300;
 const MAX_RECEIVED_EMITS = 20;
 const FLUSH_DELAY_MS = 400;
@@ -142,7 +143,7 @@ const schedule = (watcher: Watcher) => {
 };
 
 const connect = async (watcher: Watcher) => {
-  const client = await createImapClient(credentialsOf(watcher.account), {
+  const client = await createImapClient(await credentialsOf(watcher.account), {
     maxIdleTime: IDLE_RESTART_MS,
     autoIdleDelay: IDLE_START_MS,
   });
@@ -184,7 +185,7 @@ const connect = async (watcher: Watcher) => {
 };
 
 export const startImapWatcher = (account: MailAccount) => {
-  if (account.provider !== "imap" || account.status !== "active") return;
+  if (!WATCHED_PROVIDERS.includes(account.provider) || account.status !== "active") return;
   if (watchers.has(account.id) || watchers.size >= MAX_WATCHERS) return;
   const failure = failures.get(account.id);
   if (failure && failure.retryAt > Date.now()) return;
@@ -215,7 +216,7 @@ export const watchUserMailboxes = async (userId: string) => {
   const accounts = await db
     .select()
     .from(mailAccounts)
-    .where(and(eq(mailAccounts.userId, userId), eq(mailAccounts.provider, "imap"), eq(mailAccounts.status, "active")));
+    .where(and(eq(mailAccounts.userId, userId), inArray(mailAccounts.provider, WATCHED_PROVIDERS), eq(mailAccounts.status, "active")));
   for (const account of accounts) startImapWatcher(account);
 };
 
@@ -230,7 +231,7 @@ export const syncImapWatchers = async () => {
   const accounts = await db
     .select()
     .from(mailAccounts)
-    .where(and(eq(mailAccounts.provider, "imap"), eq(mailAccounts.status, "active")));
+    .where(and(inArray(mailAccounts.provider, WATCHED_PROVIDERS), eq(mailAccounts.status, "active")));
   const active = new Set(accounts.map((a) => a.id));
   for (const watcher of [...watchers.values()]) {
     if (!active.has(watcher.account.id)) shutdown(watcher);

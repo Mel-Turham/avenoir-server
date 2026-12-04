@@ -3,6 +3,7 @@ import nodemailer from "nodemailer";
 import { resolvePublicHost, UnsafeHostError } from "@/lib/network-guard";
 import { openSecret } from "@/lib/secret-box";
 import type { MailAccount } from "@/models";
+import { GoogleAuthRevokedError, googleAccessToken } from "@/modules/integrations/google/google.client";
 import { authFailureMessage, brandOf } from "@/modules/mail/mail.brands";
 import { ALLOWED_IMAP, ALLOWED_SMTP, type MailSecurity } from "@/modules/mail/mail.servers";
 import { ImapNotFoundError } from "@/modules/mail/providers/imap/imap.ids";
@@ -11,9 +12,13 @@ export type Endpoint = { host: string; port: number; security: MailSecurity };
 
 export type MailCredentials = {
   username: string;
-  password: string;
   imap: Endpoint;
   smtp: Endpoint;
+} & ({ password: string; accessToken?: undefined } | { accessToken: string; password?: undefined });
+
+export const GMAIL_SERVERS: { imap: Endpoint; smtp: Endpoint } = {
+  imap: { host: "imap.gmail.com", port: 993, security: "tls" },
+  smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
 };
 
 export type MailServerFailure =
@@ -49,7 +54,10 @@ const textOf = (err: unknown) => {
 export const imapAuthMessage = (
   account: Pick<MailAccount, "provider" | "email" | "imapHost">,
   err: unknown,
-) => authFailureMessage(brandOf(account), APP_PASSWORD_HINTS.test(textOf(err)));
+) =>
+  account.provider === "gmail"
+    ? "Google a retiré l'accès à ce compte Gmail. Reconnectez-le avec Google."
+    : authFailureMessage(brandOf(account), APP_PASSWORD_HINTS.test(textOf(err)));
 
 const CONNECT_TIMEOUT_MS = 15_000;
 const IDLE_CLOSE_MS = 5 * 60_000;
@@ -96,7 +104,7 @@ export const classifyMailError = (err: unknown): MailServerFailure | null => {
   if (err instanceof MailServerError) return err.kind;
   if (err instanceof ImapNotFoundError) return "not_found";
   if (err instanceof UnsafeHostError) return "unsafe_host";
-  if (err instanceof AuthenticationFailure) return "auth";
+  if (err instanceof AuthenticationFailure || err instanceof GoogleAuthRevokedError) return "auth";
   if (typeof err === "object" && err !== null && "authenticationFailed" in err && err.authenticationFailed === true) {
     return "auth";
   }
@@ -138,7 +146,9 @@ export const createImapClient = async (
     ...(imap.security === "starttls" ? { doSTARTTLS: true } : {}),
     servername: imap.host,
     tls: { servername: imap.host, minVersion: "TLSv1.2" },
-    auth: { user: credentials.username, pass: credentials.password },
+    auth: credentials.accessToken
+      ? { user: credentials.username, accessToken: credentials.accessToken }
+      : { user: credentials.username, pass: credentials.password },
     logger: false,
     clientInfo: { name: "Avenoir" },
     connectionTimeout: CONNECT_TIMEOUT_MS,
@@ -157,14 +167,19 @@ export const createSmtpTransport = async (credentials: MailCredentials) => {
     secure: smtp.security === "tls",
     requireTLS: smtp.security === "starttls",
     tls: { servername: smtp.host, minVersion: "TLSv1.2" },
-    auth: { user: credentials.username, pass: credentials.password },
+    auth: credentials.accessToken
+      ? { type: "OAuth2", user: credentials.username, accessToken: credentials.accessToken }
+      : { user: credentials.username, pass: credentials.password },
     connectionTimeout: CONNECT_TIMEOUT_MS,
     greetingTimeout: CONNECT_TIMEOUT_MS,
     socketTimeout: 60_000,
   });
 };
 
-export const credentialsOf = (account: MailAccount): MailCredentials => {
+export const credentialsOf = async (account: MailAccount): Promise<MailCredentials> => {
+  if (account.provider === "gmail") {
+    return { username: account.email, accessToken: await googleAccessToken(account), ...GMAIL_SERVERS };
+  }
   if (
     !account.username ||
     !account.password ||
@@ -216,7 +231,9 @@ type PoolEntry = {
 const pool = new Map<string, PoolEntry>();
 
 const poolKey = (account: MailAccount) =>
-  [account.imapHost, account.imapPort, account.imapSecurity, account.username, account.password].join("|");
+  [account.imapHost, account.imapPort, account.imapSecurity, account.username, account.password ?? account.refreshToken].join(
+    "|",
+  );
 
 const disposeEntry = (accountId: string, entry: PoolEntry) => {
   clearTimeout(entry.timer);
@@ -236,7 +253,7 @@ const evictOldest = () => {
 };
 
 const connectPooled = async (account: MailAccount, current: () => PoolEntry) => {
-  const client = await createImapClient(credentialsOf(account));
+  const client = await createImapClient(await credentialsOf(account));
   client.on("error", () => disposeEntry(account.id, current()));
   client.on("close", () => {
     if (pool.get(account.id) === current()) pool.delete(account.id);

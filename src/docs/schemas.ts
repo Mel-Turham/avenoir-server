@@ -480,6 +480,10 @@ export const mailSummarySchema = z.object({
   webLink: z.url().nullable().describe("Ouvre le mail dans Outlook sur le web"),
 });
 
+export const unifiedMailSchema = mailSummarySchema.extend({
+  accountId: z.uuid().describe("Compte auquel appartient le mail, pour les routes `/users/me/mail/accounts/:accountId/...`"),
+});
+
 export const mailAttachmentSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -516,8 +520,9 @@ export const mailFolderSchema = z.object({
 
 export const mailDiscoverySchema = z.discriminatedUnion("method", [
   z.object({
-    method: z.literal("oauth").describe("Connexion par le fournisseur : redirigez vers `POST /integrations/{provider}/connect`"),
-    provider: z.enum(["outlook"]),
+    method: z.literal("oauth").describe("Connexion par le fournisseur : appelez `connectPath` puis redirigez vers l'URL renvoyée"),
+    provider: z.enum(["outlook", "gmail"]),
+    connectPath: z.string().describe("Route à appeler en `POST` pour obtenir l'URL de consentement"),
     available: z.boolean().describe("Ce type de compte est configuré sur le serveur"),
     email: z.email(),
     providerName: z.string(),

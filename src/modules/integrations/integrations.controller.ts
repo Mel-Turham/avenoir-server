@@ -11,13 +11,13 @@ import {
 } from "@/modules/integrations/integrations.schema";
 import type { CalendarProviderName } from "@/modules/integrations/calendar/calendar.provider";
 import {
-  completeGoogleConnectService,
   disconnectCalendarService,
   integrationsStatusService,
   startCalendarConnectService,
   syncNowService,
   updateCalendarSelectionService,
 } from "@/modules/integrations/integrations.service";
+import { completeGoogleCallbackService, startGmailConnectService } from "@/modules/integrations/google/gmail.service";
 import { CallbackError } from "@/modules/integrations/oauth-state";
 import {
   completeOutlookCallbackService,
@@ -83,17 +83,34 @@ export const googleCallbackController = async (req: Request, res: Response) => {
   if (!code || !state) return res.redirect(settingsUrl({ google: "error", reason: "invalid_state" }));
 
   try {
-    await completeGoogleConnectService({
+    const result = await completeGoogleCallbackService({
       code,
       state,
       binding: typeof binding === "string" ? binding : undefined,
     });
-    return res.redirect(settingsUrl({ google: "connected" }));
+    return res.redirect(
+      settingsUrl(
+        result.purpose === "mail" ? { gmail: "connected", accountId: result.accountId } : { google: "connected" },
+      ),
+    );
   } catch (err) {
     const reason = err instanceof CallbackError ? err.reason : "failed";
-    if (!(err instanceof CallbackError)) req.log.error({ err }, "Google Calendar callback failed");
-    return res.redirect(settingsUrl({ google: "error", reason }));
+    if (!(err instanceof CallbackError)) req.log.error({ err }, "Google callback failed");
+    const key = err instanceof CallbackError && err.purpose === "mail" ? "gmail" : "google";
+    return res.redirect(settingsUrl({ [key]: "error", reason }));
   }
+};
+
+export const gmailConnectController = async (req: Request, res: Response) => {
+  const { url, binding, ttlMs } = await startGmailConnectService(currentUserId(req));
+  res.cookie(GOOGLE_OAUTH_COOKIE, binding, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: "lax",
+    path: COOKIE_PATH,
+    maxAge: ttlMs,
+  });
+  return sendSuccessResponse(res, { url });
 };
 
 export const outlookConnectController = async (req: Request, res: Response) => {

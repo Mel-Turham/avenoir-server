@@ -214,13 +214,13 @@ const deliver = async (account: MailAccount, mail: ComposedMail) => {
     throw new HttpError(413, "Le mail dépasse 30 Mo avec ses pièces jointes.");
   }
   const { raw, envelope } = await buildMessage(mail, false);
-  const transport = await createSmtpTransport(credentialsOf(account));
+  const transport = await createSmtpTransport(await credentialsOf(account));
   try {
     await transport.sendMail({ envelope, raw });
   } finally {
     transport.close();
   }
-  if (account.imapHost && AUTO_SAVES_SENT.test(account.imapHost)) return;
+  if (account.provider === "gmail" || (account.imapHost && AUTO_SAVES_SENT.test(account.imapHost))) return;
   const copy = await buildMessage(mail, true);
   await withImap(account, async (client, entry) => {
     const sent = await specialUsePath(client, entry, "\\Sent");

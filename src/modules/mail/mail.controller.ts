@@ -19,10 +19,12 @@ import type {
   MessageQuery,
   ReplyMessageInput,
   SendMessageInput,
+  UnifiedInboxQuery,
   UpdateAccountInput,
   UpdateMessageInput,
 } from "@/modules/mail/mail.schema";
 import { discoverMailSettings } from "@/modules/mail/mail.discovery";
+import { unifiedInboxService } from "@/modules/mail/mail.unified";
 import {
   createAccountService,
   deleteAccountService,
@@ -51,6 +53,10 @@ const contentDisposition = (name: string) => {
 
 export const discoverController = async (req: Request<Record<string, never>, unknown, DiscoverInput>, res: Response) => {
   return sendSuccessResponse(res, { discovery: await discoverMailSettings(req.body.email) });
+};
+
+export const unifiedInboxController = async (req: Request, res: Response) => {
+  return sendSuccessResponse(res, await unifiedInboxService(currentUserId(req), validatedQuery<UnifiedInboxQuery>(req)));
 };
 
 export const listAccountsController = async (req: Request, res: Response) => {

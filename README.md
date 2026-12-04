@@ -72,7 +72,13 @@ La liste des sessions révoquées avant l'expiration de leur access token est ga
 
 Un client mail dans l'espace personnel, à la manière de Thunderbird : l'utilisateur connecte jusqu'à 5 comptes et lit, envoie, répond et transfère ses mails depuis Avenoir. Les mails ne sont pas stockés : chaque appel passe par le fournisseur. Seuls les identifiants (chiffrés avec `INTEGRATIONS_ENCRYPTION_KEY`) et l'état du temps réel sont en base (`mail_accounts`).
 
-Chaque type de compte est un adaptateur qui implémente `MailProvider` (`src/modules/mail/providers/`) : les routes, la validation, le nettoyage du HTML et les événements temps réel sont communs. Aujourd'hui : Outlook (Microsoft Graph) et IMAP/SMTP pour les adresses pro et les autres fournisseurs (Gmail, Yahoo, iCloud… avec un mot de passe d'application). L'adresse suffit à trouver les serveurs (`POST /users/me/mail/discover`). En IMAP, le temps réel passe par une connexion IDLE ouverte tant que l'utilisateur est connecté.
+Chaque type de compte est un adaptateur qui implémente `MailProvider` (`src/modules/mail/providers/`) : les routes, la validation, le nettoyage du HTML et les événements temps réel sont communs. Aujourd'hui : Outlook (Microsoft Graph) et IMAP/SMTP pour les adresses pro et les autres fournisseurs (Gmail, Yahoo, iCloud… avec un mot de passe d'application), et Gmail par OAuth Google. L'adresse suffit à trouver les serveurs (`POST /users/me/mail/discover`). En IMAP, le temps réel passe par une connexion IDLE ouverte tant que l'utilisateur est connecté.
+
+`GET /users/me/mail/inbox` fusionne les boîtes de réception de tous les comptes.
+
+### Gmail par OAuth
+
+Avec `GMAIL_OAUTH_ENABLED=true`, un compte Gmail ou Google Workspace se connecte avec Google, sans mot de passe d'application : le client OAuth et la redirect URI de Google Agenda sont réutilisés, et les mails passent par IMAP et SMTP avec un jeton (XOAUTH2), comme dans Thunderbird. Le scope `https://mail.google.com/` est *restreint* : ajoutez-le à l'écran de consentement de la Google Cloud Console ; tant que l'app n'est pas validée par Google (audit de sécurité), seuls les comptes testeurs peuvent se connecter. Sans cette variable, la détection propose l'IMAP avec mot de passe d'application.
 
 ### Outlook (mails et agenda)
 

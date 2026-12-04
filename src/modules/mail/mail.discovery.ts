@@ -18,7 +18,8 @@ export type DiscoverySource = "known" | "autoconfig" | "ispdb" | "srv" | "guess"
 
 export type OAuthDiscovery = {
   method: "oauth";
-  provider: "outlook";
+  provider: "outlook" | "gmail";
+  connectPath: string;
   available: boolean;
   email: string;
   providerName: string;
@@ -315,6 +316,7 @@ export const discoverMailSettings = async (rawEmail: string): Promise<MailDiscov
     return {
       method: "oauth",
       provider: "outlook",
+      connectPath: "/integrations/outlook/connect",
       available: findProvider("outlook")?.available() ?? false,
       email,
       providerName: "Microsoft",
@@ -324,6 +326,17 @@ export const discoverMailSettings = async (rawEmail: string): Promise<MailDiscov
 
   if (config.kind === "google") {
     const google = brand(config.workspace ? "google_workspace" : "gmail");
+    if (findProvider("gmail")?.available()) {
+      return {
+        method: "oauth",
+        provider: "gmail",
+        connectPath: "/integrations/google/mail/connect",
+        available: true,
+        email,
+        providerName: google.name,
+        brand: google.key,
+      };
+    }
     return {
       method: "password",
       provider: "imap",

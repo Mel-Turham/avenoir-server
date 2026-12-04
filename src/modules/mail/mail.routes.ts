@@ -16,6 +16,7 @@ import {
   listMessagesController,
   replyMessageController,
   sendMessageController,
+  unifiedInboxController,
   updateAccountController,
   updateMessageController,
 } from "@/modules/mail/mail.controller";
@@ -32,6 +33,7 @@ import {
   messageQuerySchema,
   replyMessageSchema,
   sendMessageSchema,
+  unifiedInboxQuerySchema,
   updateAccountSchema,
   updateMessageSchema,
 } from "@/modules/mail/mail.schema";
@@ -43,6 +45,7 @@ const ACCOUNT = "/accounts/:accountId";
 const MESSAGE = `${ACCOUNT}/messages/:messageId`;
 
 mailRouter.post("/discover", mailDiscoverLimiter, validate({ body: discoverSchema }), discoverController);
+mailRouter.get("/inbox", validate({ query: unifiedInboxQuerySchema }), unifiedInboxController);
 mailRouter.get("/accounts", listAccountsController);
 mailRouter.post("/accounts", mailAccountLimiter, validate({ body: createAccountSchema }), createAccountController);
 mailRouter.patch(

@@ -263,7 +263,7 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
     "**Outlook (agenda et mails)** : l'agenda et les mails se connectent séparément, avec la même URL de retour Microsoft. `POST /integrations/outlook/calendar/connect` connecte Outlook Calendar ; au retour, le front reçoit `?outlookCalendar=connected` ou `?outlookCalendar=error&reason=…`. `POST /integrations/outlook/connect` ajoute un compte Microsoft (Microsoft 365 ou Outlook.com) aux comptes mail de l'utilisateur. La boîte mail s'utilise ensuite avec les routes `/users/me/mail`. `POST /integrations/outlook/webhook` est appelée par Microsoft Graph, pas par le front.",
   ),
   Mails: md(
-    "Les boîtes mail de l'utilisateur, affichées dans son espace personnel, comme dans un client mail : il peut connecter jusqu'à 5 comptes (`GET /users/me/mail/accounts`). Les comptes Outlook se connectent avec Microsoft (`POST /integrations/outlook/connect`), les autres (adresses pro, Gmail, Yahoo, iCloud…) en IMAP/SMTP avec un mot de passe (`POST /users/me/mail/discover` puis `POST /users/me/mail/accounts`).",
+    "Les boîtes mail de l'utilisateur, affichées dans son espace personnel, comme dans un client mail : il peut connecter jusqu'à 5 comptes (`GET /users/me/mail/accounts`). Les comptes Outlook se connectent avec Microsoft (`POST /integrations/outlook/connect`), les comptes Gmail avec Google quand le serveur l'a activé (`POST /integrations/google/mail/connect`), les autres (adresses pro, Gmail, Yahoo, iCloud…) en IMAP/SMTP avec un mot de passe (`POST /users/me/mail/discover` puis `POST /users/me/mail/accounts`).",
     "",
     "Chaque route vise un compte (`/users/me/mail/accounts/:accountId/...`). Les mails ne sont pas copiés dans Avenoir : chaque appel interroge le fournisseur. Les identifiants de mails et de dossiers sont opaques et propres à chaque compte.",
     "",
@@ -334,6 +334,7 @@ export const SCHEMA_DESCRIPTIONS: Record<string, string> = {
   Notification: "Notification de l'utilisateur connecté. `readAt` et `archivedAt` sont `null` tant qu'elle n'est ni lue ni archivée.",
   CalendarIntegration: "État de la connexion à un agenda externe (Google ou Outlook). Les champs autres que `available` et `connected` ne sont présents que si le compte est connecté.",
   MailAccount: "Compte mail connecté par l'utilisateur (5 au plus).",
+  UnifiedMail: "Résumé d'un mail de la boîte de réception unifiée, avec le compte auquel il appartient.",
   MailDiscovery: "Configuration détectée pour une adresse : connexion par le fournisseur (`oauth`) ou par mot de passe IMAP/SMTP (`password`).",
   MailSummary: "Aperçu d'un mail, tel qu'il apparaît dans une liste.",
   MailMessage: "Mail complet : destinataires, corps HTML nettoyé et pièces jointes.",

@@ -12,7 +12,7 @@ import {
   GoogleApiError,
 } from "@/modules/integrations/google/google.client";
 import type { CalendarSelectionInput } from "@/modules/integrations/integrations.schema";
-import { CallbackError, consumeOauthState, createOauthState } from "@/modules/integrations/oauth-state";
+import { CallbackError, createOauthState } from "@/modules/integrations/oauth-state";
 import {
   buildOutlookAuthUrl,
   CALENDAR_SCOPE_SET,
@@ -131,24 +131,19 @@ const saveIntegration = async (userId: string, provider: CalendarProviderName, g
   kickSync(integrationId);
 };
 
-export const completeGoogleConnectService = async (input: {
-  state: string;
-  code: string;
-  binding: string | undefined;
-}) => {
+export const completeGoogleCalendarConnect = async (stored: { userId: string; codeVerifier: string }, code: string) => {
   assertEnabled("google");
-  const stored = await consumeOauthState({ ...input, provider: "google" });
-
   let grant: Grant;
   try {
-    grant = await exchangeCalendarCode(input.code, stored.codeVerifier);
+    grant = await exchangeCalendarCode(code, stored.codeVerifier);
   } catch (err) {
-    if (err instanceof GoogleApiError && err.reason === "missing_scopes") throw new CallbackError("missing_scopes");
+    if (err instanceof GoogleApiError && err.reason === "missing_scopes") {
+      throw new CallbackError("missing_scopes", "calendar");
+    }
     logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Google Calendar échouée");
-    throw new CallbackError("failed");
+    throw new CallbackError("failed", "calendar");
   }
   await saveIntegration(stored.userId, "google", grant);
-  return { userId: stored.userId };
 };
 
 export const completeOutlookCalendarConnect = async (stored: { userId: string; codeVerifier: string }, code: string) => {

@@ -10,6 +10,7 @@ import { validate } from "@/middlewares/validate";
 import type { CalendarProviderName } from "@/modules/integrations/calendar/calendar.provider";
 import {
   calendarControllers,
+  gmailConnectController,
   googleCallbackController,
   integrationsStatusController,
   outlookCallbackController,
@@ -37,6 +38,7 @@ const calendarRoutes = (prefix: string, provider: CalendarProviderName) => {
   integrationsRouter.delete(prefix, validate({ query: disconnectQuerySchema }), controllers.disconnect);
 };
 
+integrationsRouter.post("/google/mail/connect", integrationConnectLimiter, gmailConnectController);
 calendarRoutes("/google", "google");
 calendarRoutes("/outlook/calendar", "outlook");
 
