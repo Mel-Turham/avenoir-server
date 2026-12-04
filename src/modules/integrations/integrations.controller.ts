@@ -9,17 +9,18 @@ import {
   callbackQuerySchema,
   type DisconnectQuery,
 } from "@/modules/integrations/integrations.schema";
+import type { CalendarProviderName } from "@/modules/integrations/calendar/calendar.provider";
 import {
   completeGoogleConnectService,
-  disconnectGoogleService,
+  disconnectCalendarService,
   integrationsStatusService,
-  startGoogleConnectService,
+  startCalendarConnectService,
   syncNowService,
   updateCalendarSelectionService,
 } from "@/modules/integrations/integrations.service";
 import { CallbackError } from "@/modules/integrations/oauth-state";
 import {
-  completeOutlookConnectService,
+  completeOutlookCallbackService,
   startOutlookConnectService,
 } from "@/modules/integrations/outlook/outlook.service";
 import { handleMailNotifications } from "@/modules/mail/providers/outlook/outlook.realtime";
@@ -42,17 +43,34 @@ export const integrationsStatusController = async (req: Request, res: Response) 
   return sendSuccessResponse(res, await integrationsStatusService(currentUserId(req)));
 };
 
-export const googleConnectController = async (req: Request, res: Response) => {
-  const { url, binding, ttlMs } = await startGoogleConnectService(currentUserId(req));
-  res.cookie(GOOGLE_OAUTH_COOKIE, binding, {
+const oauthCookie = (res: Response, provider: CalendarProviderName, binding: string, ttlMs: number) => {
+  res.cookie(provider === "google" ? GOOGLE_OAUTH_COOKIE : OUTLOOK_OAUTH_COOKIE, binding, {
     httpOnly: true,
     secure: isProd,
     sameSite: "lax",
-    path: COOKIE_PATH,
+    path: provider === "google" ? COOKIE_PATH : OUTLOOK_COOKIE_PATH,
     maxAge: ttlMs,
   });
-  return sendSuccessResponse(res, { url });
 };
+
+export const calendarControllers = (provider: CalendarProviderName) => ({
+  connect: async (req: Request, res: Response) => {
+    const { url, binding, ttlMs } = await startCalendarConnectService(currentUserId(req), provider);
+    oauthCookie(res, provider, binding, ttlMs);
+    return sendSuccessResponse(res, { url });
+  },
+  updateCalendars: async (req: Request<Record<string, never>, unknown, CalendarSelectionInput>, res: Response) => {
+    return sendSuccessResponse(res, await updateCalendarSelectionService(currentUserId(req), provider, req.body));
+  },
+  syncNow: async (req: Request, res: Response) => {
+    return sendSuccessResponse(res, await syncNowService(currentUserId(req), provider), 202);
+  },
+  disconnect: async (req: Request, res: Response) => {
+    const { removeCalendar } = validatedQuery<DisconnectQuery>(req);
+    await disconnectCalendarService(currentUserId(req), provider, removeCalendar);
+    return res.status(204).end();
+  },
+});
 
 export const googleCallbackController = async (req: Request, res: Response) => {
   const binding: unknown = req.cookies?.[GOOGLE_OAUTH_COOKIE];
@@ -78,23 +96,6 @@ export const googleCallbackController = async (req: Request, res: Response) => {
   }
 };
 
-export const updateCalendarsController = async (
-  req: Request<Record<string, never>, unknown, CalendarSelectionInput>,
-  res: Response,
-) => {
-  return sendSuccessResponse(res, await updateCalendarSelectionService(currentUserId(req), req.body));
-};
-
-export const syncNowController = async (req: Request, res: Response) => {
-  return sendSuccessResponse(res, await syncNowService(currentUserId(req)), 202);
-};
-
-export const disconnectGoogleController = async (req: Request, res: Response) => {
-  const { removeCalendar } = validatedQuery<DisconnectQuery>(req);
-  await disconnectGoogleService(currentUserId(req), removeCalendar);
-  return res.status(204).end();
-};
-
 export const outlookConnectController = async (req: Request, res: Response) => {
   const { url, binding, ttlMs } = await startOutlookConnectService(currentUserId(req));
   res.cookie(OUTLOOK_OAUTH_COOKIE, binding, {
@@ -118,16 +119,23 @@ export const outlookCallbackController = async (req: Request, res: Response) => 
   if (!code || !state) return res.redirect(settingsUrl({ outlook: "error", reason: "invalid_state" }));
 
   try {
-    const { accountId } = await completeOutlookConnectService({
+    const result = await completeOutlookCallbackService({
       code,
       state,
       binding: typeof binding === "string" ? binding : undefined,
     });
-    return res.redirect(settingsUrl({ outlook: "connected", accountId }));
+    return res.redirect(
+      settingsUrl(
+        result.purpose === "calendar"
+          ? { outlookCalendar: "connected" }
+          : { outlook: "connected", accountId: result.accountId },
+      ),
+    );
   } catch (err) {
     const reason = err instanceof CallbackError ? err.reason : "failed";
     if (!(err instanceof CallbackError)) req.log.error({ err }, "Outlook callback failed");
-    return res.redirect(settingsUrl({ outlook: "error", reason }));
+    const key = err instanceof CallbackError && err.purpose === "calendar" ? "outlookCalendar" : "outlook";
+    return res.redirect(settingsUrl({ [key]: "error", reason }));
   }
 };
 

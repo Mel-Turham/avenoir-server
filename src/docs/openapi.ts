@@ -13,7 +13,7 @@ import {
   dashboardSchema,
   errorSchema,
   eventSchema,
-  googleIntegrationSchema,
+  calendarIntegrationSchema,
   mailAttachmentSchema,
   mailDiscoverySchema,
   mailFolderSchema,
@@ -165,7 +165,7 @@ const COMPONENTS = {
   Message: messageSchema,
   Attachment: attachmentSchema,
   Notification: notificationSchema,
-  GoogleIntegration: googleIntegrationSchema,
+  CalendarIntegration: calendarIntegrationSchema,
   MailAccount: mailAccountSchema,
   MailDiscovery: mailDiscoverySchema,
   MailSummary: mailSummarySchema,
@@ -1675,8 +1675,8 @@ const operations: Operation[] = [
     summary: "État des intégrations",
     auth: true,
     ok: {
-      description: "État de Google Agenda",
-      schema: success({ google: ref("GoogleIntegration") }),
+      description: "État de Google Agenda et d'Outlook Calendar",
+      schema: success({ google: ref("CalendarIntegration"), outlook: ref("CalendarIntegration") }),
     },
   },
   {
@@ -1702,7 +1702,7 @@ const operations: Operation[] = [
     body: calendarSelectionSchema,
     ok: {
       description: "État mis à jour",
-      schema: success({ google: ref("GoogleIntegration") }),
+      schema: success({ google: ref("CalendarIntegration"), outlook: ref("CalendarIntegration") }),
     },
     errors: [404],
   },
@@ -1728,6 +1728,59 @@ const operations: Operation[] = [
     summary: "Déconnecter Google Agenda",
     description:
       "Révoque l'accès Google et supprime les événements importés. Avec `removeCalendar=true` (par défaut), l'agenda « Avenoir » est aussi supprimé du compte Google.",
+    auth: true,
+    query: disconnectQuerySchema,
+    ok: { status: 204, description: "Intégration supprimée" },
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/calendar/connect",
+    tag: "Intégrations",
+    summary: "Connecter Outlook Calendar",
+    description:
+      "Comptes Microsoft pro (Microsoft 365) et perso (Outlook.com, Hotmail). Renvoie l'URL de consentement Microsoft : redirigez le navigateur dessus (`window.location`). À la fin, Microsoft renvoie vers `/settings/integrations?outlookCalendar=connected` du front, ou `?outlookCalendar=error&reason=…` (`denied`, `expired`, `invalid_state`, `missing_scopes`, `failed`). Indépendant des comptes mail : connecter l'agenda n'ajoute pas de boîte mail.",
+    auth: true,
+    ok: {
+      description: "URL de consentement",
+      schema: success({ url: { type: "string", format: "uri" } }),
+    },
+    errors: [503],
+  },
+  {
+    method: "patch",
+    path: "/integrations/outlook/calendar/calendars",
+    tag: "Intégrations",
+    summary: "Choisir les agendas Outlook importés",
+    auth: true,
+    body: calendarSelectionSchema,
+    ok: {
+      description: "État mis à jour",
+      schema: success({ google: ref("CalendarIntegration"), outlook: ref("CalendarIntegration") }),
+    },
+    errors: [404],
+  },
+  {
+    method: "post",
+    path: "/integrations/outlook/calendar/sync",
+    tag: "Intégrations",
+    summary: "Synchroniser Outlook Calendar maintenant",
+    description:
+      "Lance une synchronisation en arrière-plan ; suivez `outlook.syncing` et `outlook.lastSyncedAt` avec `GET /integrations`. 6 appels par 10 minutes.",
+    auth: true,
+    ok: {
+      status: 202,
+      description: "Synchronisation lancée",
+      schema: success({ started: { const: true } }),
+    },
+    errors: [404, 409],
+  },
+  {
+    method: "delete",
+    path: "/integrations/outlook/calendar",
+    tag: "Intégrations",
+    summary: "Déconnecter Outlook Calendar",
+    description:
+      "Supprime les événements importés et les jetons enregistrés. Avec `removeCalendar=true` (par défaut), l'agenda « Avenoir » est aussi supprimé du compte Microsoft. Les comptes mail Outlook ne sont pas touchés.",
     auth: true,
     query: disconnectQuerySchema,
     ok: { status: 204, description: "Intégration supprimée" },

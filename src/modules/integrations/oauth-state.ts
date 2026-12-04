@@ -7,6 +7,7 @@ import { generateCodeChallenge, generateCodeVerifier, generateToken, hashToken }
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 export type OauthProvider = (typeof oauthStates.provider.enumValues)[number];
+export type OauthPurpose = (typeof oauthStates.purpose.enumValues)[number];
 
 export type CallbackFailure =
   | "denied"
@@ -18,12 +19,15 @@ export type CallbackFailure =
   | "failed";
 
 export class CallbackError extends Error {
-  constructor(public readonly reason: CallbackFailure) {
+  constructor(
+    public readonly reason: CallbackFailure,
+    public readonly purpose?: OauthPurpose,
+  ) {
     super(reason);
   }
 }
 
-export const createOauthState = async (userId: string, provider: OauthProvider) => {
+export const createOauthState = async (userId: string, provider: OauthProvider, purpose: OauthPurpose) => {
   await db.delete(oauthStates).where(lt(oauthStates.expiresAt, new Date()));
   const state = generateToken();
   const binding = generateToken();
@@ -33,6 +37,7 @@ export const createOauthState = async (userId: string, provider: OauthProvider) 
     bindingHash: hashToken(binding),
     userId,
     provider,
+    purpose,
     codeVerifier: sealSecret(verifier),
     expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
   });
@@ -58,7 +63,7 @@ export const consumeOauthState = async (input: {
   if (!input.binding || hashToken(input.binding) !== stored.bindingHash) {
     throw new CallbackError("invalid_state");
   }
-  return { userId: stored.userId, codeVerifier: openSecret(stored.codeVerifier) };
+  return { userId: stored.userId, codeVerifier: openSecret(stored.codeVerifier), purpose: stored.purpose };
 };
 
 export const purgeExpiredOauthStates = () =>

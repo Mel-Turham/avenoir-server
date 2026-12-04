@@ -1,6 +1,6 @@
 import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
-import { runCalendarSyncs } from "@/modules/integrations/google/google.sync";
+import { runCalendarSyncs } from "@/modules/integrations/calendar/calendar.sync";
 import { purgeExpiredOauthStates } from "@/modules/integrations/oauth-state";
 import { syncImapWatchers } from "@/modules/mail/providers/imap/imap.realtime";
 import { pollMailboxes, renewMailSubscriptions } from "@/modules/mail/providers/outlook/outlook.realtime";

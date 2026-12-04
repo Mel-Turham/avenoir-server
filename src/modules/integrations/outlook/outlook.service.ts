@@ -4,6 +4,7 @@ import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
 import { sealSecret } from "@/lib/secret-box";
 import { mailAccounts } from "@/models";
+import { completeOutlookCalendarConnect } from "@/modules/integrations/integrations.service";
 import { CallbackError, consumeOauthState, createOauthState } from "@/modules/integrations/oauth-state";
 import { countMailAccounts } from "@/modules/mail/mail.account";
 import { MAX_MAIL_ACCOUNTS } from "@/modules/mail/mail.schema";
@@ -27,7 +28,7 @@ const assertOutlookEnabled = () => {
 export const startOutlookConnectService = async (userId: string) => {
   assertOutlookEnabled();
   if ((await countMailAccounts(userId)) >= MAX_MAIL_ACCOUNTS) throw new HttpError(409, TOO_MANY_ACCOUNTS);
-  const { state, binding, codeChallenge, ttlMs } = await createOauthState(userId, "outlook");
+  const { state, binding, codeChallenge, ttlMs } = await createOauthState(userId, "outlook", "mail");
   return { url: buildOutlookAuthUrl(state, codeChallenge), binding, ttlMs };
 };
 
@@ -39,20 +40,14 @@ const exchange = async (code: string, codeVerifier: string) => {
     if (!email) throw new OutlookApiError(400, "Adresse mail Microsoft introuvable");
     return { ...grant, email, displayName: profile.displayName };
   } catch (err) {
-    if (err instanceof OutlookApiError && err.code === "missing_scopes") throw new CallbackError("missing_scopes");
+    if (err instanceof OutlookApiError && err.code === "missing_scopes") throw new CallbackError("missing_scopes", "mail");
     logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Outlook échouée");
-    throw new CallbackError("failed");
+    throw new CallbackError("failed", "mail");
   }
 };
 
-export const completeOutlookConnectService = async (input: {
-  state: string;
-  code: string;
-  binding: string | undefined;
-}) => {
-  assertOutlookEnabled();
-  const { userId, codeVerifier } = await consumeOauthState({ ...input, provider: "outlook" });
-  const grant = await exchange(input.code, codeVerifier);
+const completeMailConnect = async ({ userId, codeVerifier }: { userId: string; codeVerifier: string }, code: string) => {
+  const grant = await exchange(code, codeVerifier);
 
   const values = {
     email: grant.email,
@@ -74,12 +69,12 @@ export const completeOutlookConnectService = async (input: {
   });
 
   if (!existing) {
-    if ((await countMailAccounts(userId)) >= MAX_MAIL_ACCOUNTS) throw new CallbackError("too_many_accounts");
+    if ((await countMailAccounts(userId)) >= MAX_MAIL_ACCOUNTS) throw new CallbackError("too_many_accounts", "mail");
     const duplicate = await db.query.mailAccounts.findFirst({
       where: and(eq(mailAccounts.userId, userId), sql`lower(${mailAccounts.email}) = lower(${grant.email})`),
       columns: { id: true },
     });
-    if (duplicate) throw new CallbackError("already_connected");
+    if (duplicate) throw new CallbackError("already_connected", "mail");
   } else {
     const clash = await db.query.mailAccounts.findFirst({
       where: and(
@@ -89,7 +84,7 @@ export const completeOutlookConnectService = async (input: {
       ),
       columns: { id: true },
     });
-    if (clash) throw new CallbackError("already_connected");
+    if (clash) throw new CallbackError("already_connected", "mail");
   }
 
   const [account] = existing
@@ -98,8 +93,30 @@ export const completeOutlookConnectService = async (input: {
         .insert(mailAccounts)
         .values({ userId, provider: "outlook", accountId: grant.accountId, ...values })
         .returning();
-  if (!account) throw new CallbackError("failed");
+  if (!account) throw new CallbackError("failed", "mail");
 
   startMailRealtime(account);
-  return { userId, accountId: account.id };
+  return account.id;
+};
+
+export type OutlookCallbackResult = { purpose: "mail"; accountId: string } | { purpose: "calendar" };
+
+export const completeOutlookCallbackService = async (input: {
+  state: string;
+  code: string;
+  binding: string | undefined;
+}): Promise<OutlookCallbackResult> => {
+  assertOutlookEnabled();
+  const stored = await consumeOauthState({ ...input, provider: "outlook" });
+  try {
+    if (stored.purpose === "calendar") {
+      await completeOutlookCalendarConnect(stored, input.code);
+      return { purpose: "calendar" };
+    }
+    return { purpose: "mail", accountId: await completeMailConnect(stored, input.code) };
+  } catch (err) {
+    if (err instanceof CallbackError) throw err;
+    logger.error({ err, purpose: stored.purpose }, "Connexion Outlook échouée");
+    throw new CallbackError("failed", stored.purpose);
+  }
 };

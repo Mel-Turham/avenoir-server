@@ -393,7 +393,7 @@ export const notificationSchema = z.object({
     .describe("Contenu propre à chaque `kind` (tâche, conversation, invitation…)"),
 });
 
-export const googleIntegrationSchema = z.object({
+export const calendarIntegrationSchema = z.object({
   available: z.boolean().describe("L'intégration est configurée sur le serveur"),
   connected: z.boolean(),
   accountEmail: z.email().optional(),
@@ -405,7 +405,7 @@ export const googleIntegrationSchema = z.object({
     .object({ name: z.string() })
     .nullable()
     .optional()
-    .describe("Agenda « Avenoir » créé dans Google pour y exporter les événements"),
+    .describe("Agenda « Avenoir » créé chez le fournisseur pour y exporter les événements"),
   connectedAt: dateTime.optional(),
   calendars: z
     .array(

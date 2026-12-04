@@ -2,7 +2,7 @@
 
 API de [Avenoir](../front-end-avenoir), l'application qui réunit **tâches, calendrier et équipe** dans un seul espace.
 
-Elle gère les comptes et les sessions, les espaces de travail et leurs membres, les tâches, le calendrier, la messagerie en temps réel, les notifications (in-app, email et Web Push), la synchronisation avec Google Agenda et la boîte mail Outlook de l'espace personnel.
+Elle gère les comptes et les sessions, les espaces de travail et leurs membres, les tâches, le calendrier, la messagerie en temps réel, les notifications (in-app, email et Web Push), la synchronisation avec Google Agenda et Outlook Calendar, et un client mail multi-comptes (Outlook, IMAP/SMTP) dans l'espace personnel.
 
 ## Stack
 
@@ -72,14 +72,16 @@ La liste des sessions révoquées avant l'expiration de leur access token est ga
 
 Un client mail dans l'espace personnel, à la manière de Thunderbird : l'utilisateur connecte jusqu'à 5 comptes et lit, envoie, répond et transfère ses mails depuis Avenoir. Les mails ne sont pas stockés : chaque appel passe par le fournisseur. Seuls les identifiants (chiffrés avec `INTEGRATIONS_ENCRYPTION_KEY`) et l'état du temps réel sont en base (`mail_accounts`).
 
-Chaque type de compte est un adaptateur qui implémente `MailProvider` (`src/modules/mail/providers/`) : les routes, la validation, le nettoyage du HTML et les événements temps réel sont communs. Aujourd'hui : Outlook (Microsoft Graph). À venir : IMAP/SMTP pour les adresses pro et les autres fournisseurs, puis l'API Gmail.
+Chaque type de compte est un adaptateur qui implémente `MailProvider` (`src/modules/mail/providers/`) : les routes, la validation, le nettoyage du HTML et les événements temps réel sont communs. Aujourd'hui : Outlook (Microsoft Graph) et IMAP/SMTP pour les adresses pro et les autres fournisseurs (Gmail, Yahoo, iCloud… avec un mot de passe d'application). L'adresse suffit à trouver les serveurs (`POST /users/me/mail/discover`). En IMAP, le temps réel passe par une connexion IDLE ouverte tant que l'utilisateur est connecté.
 
-### Outlook
+### Outlook (mails et agenda)
+
+Une seule App Registration sert aux mails et à Outlook Calendar ; l'utilisateur les connecte séparément, avec la même redirect URI.
 
 Configuration :
 
 1. Dans Microsoft Entra ID, créez une *App Registration* ouverte aux comptes professionnels et personnels, avec la redirect URI `OUTLOOK_REDIRECT_URI` (type Web) et un client secret.
-2. Ajoutez les permissions déléguées Microsoft Graph : `openid`, `email`, `profile`, `offline_access`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`.
+2. Ajoutez les permissions déléguées Microsoft Graph : `openid`, `email`, `profile`, `offline_access`, `User.Read`, `Mail.ReadWrite`, `Mail.Send` et `Calendars.ReadWrite`.
 3. Renseignez `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` et `OUTLOOK_REDIRECT_URI`.
 
 Temps réel : avec `OUTLOOK_WEBHOOK_URL` (URL HTTPS publique de `/api/v1/integrations/outlook/webhook`), Graph notifie le serveur à chaque changement et les abonnements sont renouvelés toutes les heures. Sans elle (en local), la boîte de réception est relevée chaque minute pour les utilisateurs connectés. Dans les deux cas, le front reçoit `mail:received` et `mail:changed` par Socket.IO.
@@ -102,7 +104,7 @@ src/
 ├── config/       # env, base de données, CORS
 ├── docs/         # OpenAPI et page Scalar
 ├── drizzle/      # migrations SQL
-├── jobs/         # tâches planifiées (rappels, digests, synchro Google, relève Outlook)
+├── jobs/         # tâches planifiées (rappels, digests, synchro des agendas, relève Outlook, IDLE IMAP)
 ├── lib/          # permissions, Cloudinary, Resend, Web Push, temps réel, révocation de sessions
 ├── middlewares/  # auth, erreurs, rate limit, validation, uploads
 ├── models/       # schémas Drizzle

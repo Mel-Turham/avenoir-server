@@ -134,6 +134,13 @@
       "when": 1796390997482,
       "tag": "0018_mail_accounts_multi",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796405307774,
+      "tag": "0019_outlook_calendar",
+      "breakpoints": true
     }
   ]
 }

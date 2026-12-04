@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { db } from "@/config/db";
 import { env } from "@/config/env";
 import { openSecret, sealSecret, secretBoxEnabled } from "@/lib/secret-box";
-import { type MailAccount, mailAccounts } from "@/models";
+import { type CalendarIntegration, calendarIntegrations, type MailAccount, mailAccounts } from "@/models";
 
 export const OUTLOOK_SCOPES = [
   "openid",
@@ -15,7 +15,25 @@ export const OUTLOOK_SCOPES = [
   "Mail.Send",
 ] as const;
 
-const REQUIRED_SCOPES = ["mail.readwrite", "mail.send"];
+export const OUTLOOK_CALENDAR_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "offline_access",
+  "User.Read",
+  "Calendars.ReadWrite",
+] as const;
+
+export type ScopeSet = { scopes: readonly string[]; required: readonly string[] };
+
+export const MAIL_SCOPE_SET: ScopeSet = { scopes: OUTLOOK_SCOPES, required: ["mail.readwrite", "mail.send"] };
+export const CALENDAR_SCOPE_SET: ScopeSet = { scopes: OUTLOOK_CALENDAR_SCOPES, required: ["calendars.readwrite"] };
+
+export type GraphOwner = MailAccount | CalendarIntegration;
+
+const isCalendarOwner = (owner: GraphOwner): owner is CalendarIntegration => "exportCalendarId" in owner;
+
+const scopeSetOf = (owner: GraphOwner) => (isCalendarOwner(owner) ? CALENDAR_SCOPE_SET : MAIL_SCOPE_SET);
 const GRAPH_SCOPE_PREFIX = "https://graph.microsoft.com/";
 
 const AUTHORITY = env.MICROSOFT_AUTHORITY.replace(/\/$/, "");
@@ -28,6 +46,8 @@ const MAX_RETRY_DELAY_MS = 10_000;
 export const outlookMailEnabled =
   Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.OUTLOOK_REDIRECT_URI) &&
   secretBoxEnabled;
+
+export const outlookCalendarEnabled = outlookMailEnabled;
 
 export const outlookWebhookEnabled = outlookMailEnabled && Boolean(env.OUTLOOK_WEBHOOK_URL);
 
@@ -51,14 +71,14 @@ export class OutlookAuthRevokedError extends Error {
 
 const clientId = () => env.MICROSOFT_CLIENT_ID as string;
 
-export const buildOutlookAuthUrl = (state: string, codeChallenge: string) => {
+export const buildOutlookAuthUrl = (state: string, codeChallenge: string, scopeSet: ScopeSet = MAIL_SCOPE_SET) => {
   const url = new URL(`${AUTHORITY}/oauth2/v2.0/authorize`);
   url.search = new URLSearchParams({
     client_id: clientId(),
     redirect_uri: env.OUTLOOK_REDIRECT_URI as string,
     response_type: "code",
     response_mode: "query",
-    scope: OUTLOOK_SCOPES.join(" "),
+    scope: scopeSet.scopes.join(" "),
     prompt: "select_account",
     state,
     code_challenge: codeChallenge,
@@ -76,14 +96,14 @@ type TokenResponse = {
   error?: string;
 };
 
-const postToken = async (body: Record<string, string>) => {
+const postToken = async (scopeSet: ScopeSet, body: Record<string, string>) => {
   const res = await fetch(`${AUTHORITY}/oauth2/v2.0/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: clientId(),
       client_secret: env.MICROSOFT_CLIENT_SECRET as string,
-      scope: OUTLOOK_SCOPES.join(" "),
+      scope: scopeSet.scopes.join(" "),
       ...body,
     }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -99,8 +119,8 @@ const normalizeScope = (scope: string) =>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const exchangeOutlookCode = async (code: string, codeVerifier: string) => {
-  const { ok, json } = await postToken({
+export const exchangeOutlookCode = async (code: string, codeVerifier: string, scopeSet: ScopeSet = MAIL_SCOPE_SET) => {
+  const { ok, json } = await postToken(scopeSet, {
     grant_type: "authorization_code",
     code,
     code_verifier: codeVerifier,
@@ -111,7 +131,7 @@ export const exchangeOutlookCode = async (code: string, codeVerifier: string) =>
   if (!json.id_token) throw new OutlookApiError(400, "Identité Microsoft manquante");
 
   const granted = new Set((json.scope ?? "").split(" ").filter(Boolean).map(normalizeScope));
-  if (REQUIRED_SCOPES.some((s) => !granted.has(s))) {
+  if (scopeSet.required.some((s) => !granted.has(s))) {
     throw new OutlookApiError(403, "Permissions Outlook insuffisantes", "missing_scopes");
   }
 
@@ -144,9 +164,21 @@ const REVOKED_ERRORS = new Set(["invalid_grant", "interaction_required", "consen
 
 const refreshing = new Map<string, Promise<string>>();
 
-const refreshAccessToken = async (account: MailAccount) => {
+const saveTokens = async (owner: GraphOwner, accessToken: string, expiresAt: Date, refreshToken: string) => {
+  const values = { accessToken, accessTokenExpiresAt: expiresAt, refreshToken };
+  if (isCalendarOwner(owner)) {
+    await db.update(calendarIntegrations).set(values).where(eq(calendarIntegrations.id, owner.id));
+  } else {
+    await db.update(mailAccounts).set(values).where(eq(mailAccounts.id, owner.id));
+  }
+  owner.accessToken = accessToken;
+  owner.accessTokenExpiresAt = expiresAt;
+  owner.refreshToken = refreshToken;
+};
+
+const refreshAccessToken = async (account: GraphOwner) => {
   if (!account.refreshToken) throw new OutlookAuthRevokedError();
-  const { ok, status, json } = await postToken({
+  const { ok, status, json } = await postToken(scopeSetOf(account), {
     grant_type: "refresh_token",
     refresh_token: openSecret(account.refreshToken),
   });
@@ -157,17 +189,11 @@ const refreshAccessToken = async (account: MailAccount) => {
   const expiresAt = new Date(Date.now() + json.expires_in * 1000);
   const sealedAccess = sealSecret(json.access_token);
   const sealedRefresh = json.refresh_token ? sealSecret(json.refresh_token) : account.refreshToken;
-  await db
-    .update(mailAccounts)
-    .set({ accessToken: sealedAccess, accessTokenExpiresAt: expiresAt, refreshToken: sealedRefresh })
-    .where(eq(mailAccounts.id, account.id));
-  account.accessToken = sealedAccess;
-  account.accessTokenExpiresAt = expiresAt;
-  account.refreshToken = sealedRefresh;
+  await saveTokens(account, sealedAccess, expiresAt, sealedRefresh);
   return json.access_token;
 };
 
-const accessTokenFor = async (account: MailAccount) => {
+const accessTokenFor = async (account: GraphOwner) => {
   if (
     account.accessToken &&
     account.accessTokenExpiresAt &&
@@ -175,10 +201,11 @@ const accessTokenFor = async (account: MailAccount) => {
   ) {
     return openSecret(account.accessToken);
   }
-  const pending = refreshing.get(account.id);
+  const key = `${isCalendarOwner(account) ? "calendar" : "mail"}:${account.id}`;
+  const pending = refreshing.get(key);
   if (pending) return pending;
-  const task = refreshAccessToken(account).finally(() => refreshing.delete(account.id));
-  refreshing.set(account.id, task);
+  const task = refreshAccessToken(account).finally(() => refreshing.delete(key));
+  refreshing.set(key, task);
   return task;
 };
 
@@ -214,7 +241,7 @@ const toApiError = async (res: Response) => {
 };
 
 export const graphFetch = async (
-  account: MailAccount,
+  account: GraphOwner,
   target: string,
   { method = "GET", query, body, prefer = [] }: GraphRequest = {},
 ): Promise<Response> => {
@@ -248,7 +275,7 @@ export const graphFetch = async (
   throw new OutlookApiError(503, "Microsoft Graph indisponible");
 };
 
-export const graphApi = async <T>(account: MailAccount, target: string, options: GraphRequest = {}): Promise<T> => {
+export const graphApi = async <T>(account: GraphOwner, target: string, options: GraphRequest = {}): Promise<T> => {
   const res = await graphFetch(account, target, options);
   if (res.status === 202 || res.status === 204) return undefined as T;
   return (await res.json()) as T;
