@@ -32,6 +32,7 @@ export type MailProvider = {
   listFolders: (account: MailAccount, query: FoldersQuery) => Promise<MailFolderView[]>;
   listMessages: (account: MailAccount, query: ListMessagesQuery) => Promise<MessagePage>;
   getMessage: (account: MailAccount, messageId: string, query: MessageQuery) => Promise<MailMessageView>;
+  getThread: (account: MailAccount, messageId: string, query: MessageQuery) => Promise<MailMessageView[]>;
   updateMessage: (account: MailAccount, messageId: string, input: UpdateMessageInput) => Promise<MailSummary>;
   deleteMessage: (account: MailAccount, messageId: string, query: DeleteMessageQuery) => Promise<void>;
   downloadAttachment: (account: MailAccount, messageId: string, attachmentId: string) => Promise<AttachmentDownload>;

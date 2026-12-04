@@ -11,6 +11,7 @@ import {
   downloadAttachmentController,
   forwardMessageController,
   getMessageController,
+  getThreadController,
   listAccountsController,
   listFoldersController,
   listMessagesController,
@@ -74,6 +75,11 @@ mailRouter.post(
   sendMessageController,
 );
 mailRouter.get(MESSAGE, validate({ params: messageParamsSchema, query: messageQuerySchema }), getMessageController);
+mailRouter.get(
+  `${MESSAGE}/thread`,
+  validate({ params: messageParamsSchema, query: messageQuerySchema }),
+  getThreadController,
+);
 mailRouter.patch(MESSAGE, validate({ params: messageParamsSchema, body: updateMessageSchema }), updateMessageController);
 mailRouter.delete(
   MESSAGE,

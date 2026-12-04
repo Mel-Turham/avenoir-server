@@ -464,7 +464,10 @@ const mailImportance = z.enum(["low", "normal", "high"]);
 
 export const mailSummarySchema = z.object({
   id: z.string().describe("Identifiant opaque du mail, stable tant qu'il reste dans le même dossier"),
-  conversationId: z.string().nullable(),
+  conversationId: z
+    .string()
+    .nullable()
+    .describe("Identifiant opaque de la conversation : les mails d'un même échange partagent la même valeur"),
   folderId: z.string().nullable(),
   subject: z.string(),
   preview: z.string().describe("Début du texte, sans mise en forme"),

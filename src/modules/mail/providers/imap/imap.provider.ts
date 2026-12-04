@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import type { FetchMessageObject, ImapFlow, ListResponse } from "imapflow";
+import type { FetchMessageObject, ImapFlow, ListResponse, SearchObject } from "imapflow";
 import { type ParsedMail, simpleParser } from "mailparser";
 import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
@@ -21,6 +21,7 @@ import {
   type MailAttachmentView,
   type MailFolderRole,
   type MailFolderView,
+  type MailMessageView,
   type MailSummary,
   sortMailFolders,
 } from "@/modules/mail/mail.mapper";
@@ -55,7 +56,13 @@ import {
   ImapNotFoundError,
   type MessageRef,
 } from "@/modules/mail/providers/imap/imap.ids";
-import { SUMMARY_QUERY, toAddresses, toImapSummary } from "@/modules/mail/providers/imap/imap.mapper";
+import {
+  SUMMARY_QUERY,
+  type ThreadKeys,
+  threadKeysOf,
+  toAddresses,
+  toImapSummary,
+} from "@/modules/mail/providers/imap/imap.mapper";
 import { fetchSummary, summarize } from "@/modules/mail/providers/imap/imap.summaries";
 import { stopImapWatcher } from "@/modules/mail/providers/imap/imap.realtime";
 import type { MailProvider } from "@/modules/mail/providers/provider";
@@ -247,6 +254,115 @@ const deliver = async (account: MailAccount, mail: ComposedMail) => {
   );
 };
 
+const buildMessageView = async (
+  client: ImapFlow,
+  path: string,
+  uidValidity: bigint,
+  uid: number,
+  images: boolean,
+): Promise<MailMessageView> => {
+  const { message, source } = await loadSource(client, uid);
+  const parsed = await parseSource(source);
+  const preview = (parsed.text ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const summary: MailSummary = toImapSummary(message, path, uidValidity, preview);
+  const html = parsed.html || parsed.textAsHtml || textToHtml(parsed.text ?? "");
+  const inline = inlineImages(parsed, html);
+  const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inline.images });
+  const attachments = attachmentViews(parsed, inline.embedded);
+  return {
+    ...summary,
+    hasAttachments: attachments.length > 0,
+    cc: toAddresses(message.envelope?.cc),
+    bcc: toAddresses(message.envelope?.bcc),
+    replyTo: toAddresses(message.envelope?.replyTo),
+    body: { html: body.content, remoteImagesBlocked: body.remoteImagesBlocked },
+    attachments,
+  };
+};
+
+const MAX_THREAD_MESSAGES = 30;
+const MAX_THREAD_MATCHES = 100;
+
+type ThreadPlan = { path: string; criteria: SearchObject };
+
+type ThreadHit = { path: string; uidValidity: bigint; uid: number; key: string; time: number; draft: boolean };
+
+const timeOf = (message: FetchMessageObject) => {
+  const value = message.internalDate ?? message.envelope?.date;
+  const time = value ? new Date(value).getTime() : 0;
+  return Number.isNaN(time) ? 0 : time;
+};
+
+const headerCriteria = (keys: ThreadKeys): SearchObject | null => {
+  const ids = [...new Set([keys.messageId, ...keys.related].filter((id): id is string => Boolean(id)))];
+  const options: SearchObject[] = [
+    ...ids.map((id) => ({ header: { "message-id": id } })),
+    ...(keys.root ? [{ header: { references: keys.root } }] : []),
+    ...(keys.messageId ? [{ header: { "in-reply-to": keys.messageId } }] : []),
+  ];
+  if (options.length === 0) return null;
+  return options.length === 1 ? (options[0] ?? null) : { or: options };
+};
+
+const threadPlans = async (client: ImapFlow, entry: PoolEntry, path: string, keys: ThreadKeys): Promise<ThreadPlan[]> => {
+  if (keys.threadId && client.capabilities.has("X-GM-EXT-1")) {
+    const all = await specialUsePath(client, entry, "\\All");
+    if (all) return [{ path: all, criteria: { threadId: keys.threadId } }];
+  }
+  const criteria =
+    keys.threadId && client.capabilities.has("OBJECTID") ? { threadId: keys.threadId } : headerCriteria(keys);
+  if (!criteria) return [];
+  const sent = await specialUsePath(client, entry, "\\Sent");
+  const folders = [...new Set([path, "INBOX", sent].filter((f): f is string => Boolean(f)))];
+  return folders.map((folder) => ({ path: folder, criteria }));
+};
+
+const searchThread = async (client: ImapFlow, plan: ThreadPlan): Promise<ThreadHit[]> => {
+  const opened = await openMailbox(client, plan.path, true).catch((err) => {
+    if (err instanceof ImapNotFoundError) return null;
+    throw err;
+  });
+  if (!opened) return [];
+  try {
+    const uids = await client.search(plan.criteria, { uid: true });
+    if (!uids || uids.length === 0) return [];
+    const messages = await client.fetchAll(
+      uids.slice(-MAX_THREAD_MATCHES),
+      { uid: true, flags: true, envelope: true, internalDate: true },
+      { uid: true },
+    );
+    return messages.map((message) => ({
+      path: plan.path,
+      uidValidity: opened.mailbox.uidValidity,
+      uid: message.uid,
+      key: messageIdOf(message) ?? `${plan.path}:${message.uid}`,
+      time: timeOf(message),
+      draft: message.flags?.has("\\Draft") ?? false,
+    }));
+  } finally {
+    opened.lock.release();
+  }
+};
+
+const messageIdOf = (message: FetchMessageObject) => message.envelope?.messageId?.trim().toLowerCase() || null;
+
+const pickThread = (hits: ThreadHit[], origin: ThreadHit) => {
+  const unique = new Map<string, ThreadHit>([[origin.key, origin]]);
+  for (const hit of hits) {
+    if (hit.draft || unique.has(hit.key)) continue;
+    unique.set(hit.key, hit);
+  }
+  const sorted = [...unique.values()].sort((a, b) => a.time - b.time);
+  const recent = sorted.slice(-MAX_THREAD_MESSAGES);
+  return recent.includes(origin) ? recent : [...recent.slice(1), origin];
+};
+
+const groupByPath = (hits: ThreadHit[]) => {
+  const groups = new Map<string, ThreadHit[]>();
+  for (const hit of hits) groups.set(hit.path, [...(groups.get(hit.path) ?? []), hit]);
+  return groups;
+};
+
 const folderView = (entry: ListResponse, children: number, parentId: string | null): MailFolderView => ({
   id: encodeFolderId(entry.path),
   name: entry.name,
@@ -323,25 +439,49 @@ export const imapProvider: MailProvider = {
 
   getMessage: (account, messageId, { images }) =>
     withImap(account, (client) =>
-      withMessage(client, messageId, true, async (ref) => {
-        const { message, source } = await loadSource(client, ref.uid);
-        const parsed = await parseSource(source);
-        const summary: MailSummary = toImapSummary(message, ref.path, BigInt(ref.uidValidity), (parsed.text ?? "").replace(/\s+/g, " ").trim().slice(0, 200));
-        const html = parsed.html || parsed.textAsHtml || textToHtml(parsed.text ?? "");
-        const inline = inlineImages(parsed, html);
-        const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inline.images });
-        const attachments = attachmentViews(parsed, inline.embedded);
-        return {
-          ...summary,
-          hasAttachments: attachments.length > 0,
-          cc: toAddresses(message.envelope?.cc),
-          bcc: toAddresses(message.envelope?.bcc),
-          replyTo: toAddresses(message.envelope?.replyTo),
-          body: { html: body.content, remoteImagesBlocked: body.remoteImagesBlocked },
-          attachments,
-        };
-      }),
+      withMessage(client, messageId, true, (ref) =>
+        buildMessageView(client, ref.path, BigInt(ref.uidValidity), ref.uid, images),
+      ),
     ),
+
+  getThread: (account, messageId, { images }) =>
+    withImap(account, async (client, entry) => {
+      const ref = decodeMessageId(messageId);
+      const origin = await withMessage(client, messageId, true, async () => {
+        const message = await client.fetchOne(String(ref.uid), SUMMARY_QUERY, { uid: true });
+        if (!message) throw new ImapNotFoundError();
+        return message;
+      });
+      const keys = threadKeysOf(origin);
+      const plans = await threadPlans(client, entry, ref.path, keys);
+      const hits: ThreadHit[] = [];
+      for (const plan of plans) hits.push(...(await searchThread(client, plan)));
+      const selected = pickThread(hits, {
+        path: ref.path,
+        uidValidity: BigInt(ref.uidValidity),
+        uid: ref.uid,
+        key: keys.messageId ?? `${ref.path}:${ref.uid}`,
+        time: timeOf(origin),
+        draft: false,
+      });
+      const views: MailMessageView[] = [];
+      for (const [path, group] of groupByPath(selected)) {
+        const { lock, mailbox } = await openMailbox(client, path, true);
+        try {
+          for (const hit of group) {
+            if (mailbox.uidValidity !== hit.uidValidity) continue;
+            const view = await buildMessageView(client, path, hit.uidValidity, hit.uid, images).catch((err) => {
+              if (err instanceof ImapNotFoundError || err instanceof HttpError) return null;
+              throw err;
+            });
+            if (view) views.push(view);
+          }
+        } finally {
+          lock.release();
+        }
+      }
+      return views.sort((a, b) => Date.parse(a.receivedAt ?? a.sentAt ?? "") - Date.parse(b.receivedAt ?? b.sentAt ?? ""));
+    }),
 
   updateMessage: (account, messageId, input) =>
     withImap(account, (client, entry) =>

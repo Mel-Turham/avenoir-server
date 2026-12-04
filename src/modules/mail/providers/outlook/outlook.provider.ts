@@ -11,7 +11,7 @@ import {
   safeDownloadType,
   referencedContentIds,
 } from "@/modules/mail/mail.files";
-import { type MailFolderRole, sortMailFolders } from "@/modules/mail/mail.mapper";
+import { type MailFolderRole, type MailMessageView, sortMailFolders } from "@/modules/mail/mail.mapper";
 import {
   normalizeContentId,
   sanitizeMailHtml,
@@ -269,6 +269,30 @@ const completeDraft = async (account: MailAccount, draftId: string, patch: Recor
 
 const NOT_FOUND_CODES = new Set(["ErrorItemNotFound", "ErrorInvalidIdMalformed", "ResourceNotFound"]);
 
+const MAX_THREAD_MESSAGES = 30;
+const THREAD_CONCURRENCY = 4;
+
+const threadMessageIds = async (account: MailAccount, messageId: string) => {
+  const origin = await graphApi<GraphMessage>(account, messagePath(messageId), {
+    query: { $select: "id,conversationId" },
+  });
+  if (!origin.conversationId) return [messageId];
+  const page = await graphApi<GraphPage<GraphMessage>>(account, "/me/messages", {
+    query: {
+      $filter: `conversationId eq '${origin.conversationId.replaceAll("'", "''")}'`,
+      $select: "id,receivedDateTime,sentDateTime,isDraft",
+      $top: "100",
+    },
+  });
+  const timeOf = (m: GraphMessage) => Date.parse(m.receivedDateTime ?? m.sentDateTime ?? "") || 0;
+  const ids = (page.value ?? [])
+    .filter((m) => !m.isDraft || m.id === origin.id)
+    .sort((a, b) => timeOf(a) - timeOf(b))
+    .map((m) => m.id)
+    .slice(-MAX_THREAD_MESSAGES);
+  return ids.includes(origin.id) ? ids : [...ids.slice(1), origin.id];
+};
+
 export const outlookProvider: MailProvider = {
   name: "outlook",
   available: () => outlookMailEnabled,
@@ -296,6 +320,23 @@ export const outlookProvider: MailProvider = {
       messages: (page.value ?? []).map(toMailSummary),
       nextCursor: nextCursor(page["@odata.nextLink"]),
     };
+  },
+
+  getThread: async (account, messageId, query) => {
+    const ids = await threadMessageIds(account, messageId);
+    const views: MailMessageView[] = [];
+    for (let i = 0; i < ids.length; i += THREAD_CONCURRENCY) {
+      const batch = await Promise.all(
+        ids.slice(i, i + THREAD_CONCURRENCY).map((id) =>
+          outlookProvider.getMessage(account, id, query).catch((err) => {
+            if (err instanceof OutlookApiError && err.status === 404) return null;
+            throw err;
+          }),
+        ),
+      );
+      views.push(...batch.filter((view): view is MailMessageView => view !== null));
+    }
+    return views;
   },
 
   getMessage: async (account, messageId, { images }) => {
