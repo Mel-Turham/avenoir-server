@@ -1,7 +1,7 @@
 import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
 import { runCalendarSyncs } from "@/modules/integrations/google/google.sync";
-import { purgeExpiredOauthStates } from "@/modules/integrations/integrations.service";
+import { purgeExpiredOauthStates } from "@/modules/integrations/oauth-state";
 import {
   purgeOldNotifications,
   runDailyDigests,

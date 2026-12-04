@@ -1,9 +1,9 @@
-import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/config/db";
 import { HttpError } from "@/lib/http-error";
 import { logger } from "@/lib/logger";
-import { openSecret, sealSecret } from "@/lib/secret-box";
-import { calendarIntegrations, externalCalendars, oauthStates } from "@/models";
+import { sealSecret } from "@/lib/secret-box";
+import { calendarIntegrations, externalCalendars } from "@/models";
 import {
   buildCalendarAuthUrl,
   exchangeCalendarCode,
@@ -14,9 +14,8 @@ import {
 } from "@/modules/integrations/google/google.client";
 import { syncIntegration } from "@/modules/integrations/google/google.sync";
 import type { CalendarSelectionInput } from "@/modules/integrations/integrations.schema";
-import { generateCodeChallenge, generateCodeVerifier, generateToken, hashToken } from "@/utils";
+import { CallbackError, consumeOauthState, createOauthState } from "@/modules/integrations/oauth-state";
 
-const STATE_TTL_MS = 10 * 60 * 1000;
 const NOT_CONNECTED = "Google Calendar n'est pas connecté.";
 
 const assertEnabled = () => {
@@ -71,28 +70,9 @@ export const integrationsStatusService = async (userId: string) => {
 
 export const startGoogleConnectService = async (userId: string) => {
   assertEnabled();
-  await db.delete(oauthStates).where(lt(oauthStates.expiresAt, new Date()));
-  const state = generateToken();
-  const binding = generateToken();
-  const verifier = generateCodeVerifier();
-  await db.insert(oauthStates).values({
-    stateHash: hashToken(state),
-    bindingHash: hashToken(binding),
-    userId,
-    provider: "google",
-    codeVerifier: sealSecret(verifier),
-    expiresAt: new Date(Date.now() + STATE_TTL_MS),
-  });
-  return { url: buildCalendarAuthUrl(state, generateCodeChallenge(verifier)), binding, ttlMs: STATE_TTL_MS };
+  const { state, binding, codeChallenge, ttlMs } = await createOauthState(userId, "google");
+  return { url: buildCalendarAuthUrl(state, codeChallenge), binding, ttlMs };
 };
-
-export type CallbackFailure = "denied" | "expired" | "invalid_state" | "missing_scopes" | "failed";
-
-export class CallbackError extends Error {
-  constructor(public readonly reason: CallbackFailure) {
-    super(reason);
-  }
-}
 
 export const completeGoogleConnectService = async (input: {
   state: string;
@@ -100,19 +80,11 @@ export const completeGoogleConnectService = async (input: {
   binding: string | undefined;
 }) => {
   assertEnabled();
-  const [stored] = await db
-    .delete(oauthStates)
-    .where(eq(oauthStates.stateHash, hashToken(input.state)))
-    .returning();
-  if (!stored) throw new CallbackError("invalid_state");
-  if (stored.expiresAt < new Date()) throw new CallbackError("expired");
-  if (!input.binding || hashToken(input.binding) !== stored.bindingHash) {
-    throw new CallbackError("invalid_state");
-  }
+  const stored = await consumeOauthState({ ...input, provider: "google" });
 
   let grant: Awaited<ReturnType<typeof exchangeCalendarCode>>;
   try {
-    grant = await exchangeCalendarCode(input.code, openSecret(stored.codeVerifier));
+    grant = await exchangeCalendarCode(input.code, stored.codeVerifier);
   } catch (err) {
     if (err instanceof GoogleApiError && err.reason === "missing_scopes") throw new CallbackError("missing_scopes");
     logger.warn({ err: err instanceof Error ? err.message : err }, "Connexion Google Calendar échouée");
@@ -205,6 +177,3 @@ export const disconnectGoogleService = async (userId: string, removeCalendar: bo
   await revokeGoogleToken(integration);
   await db.delete(calendarIntegrations).where(eq(calendarIntegrations.id, integration.id));
 };
-
-export const purgeExpiredOauthStates = () =>
-  db.delete(oauthStates).where(lt(oauthStates.expiresAt, new Date()));

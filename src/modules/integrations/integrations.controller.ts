@@ -9,7 +9,6 @@ import {
   type DisconnectQuery,
 } from "@/modules/integrations/integrations.schema";
 import {
-  CallbackError,
   completeGoogleConnectService,
   disconnectGoogleService,
   integrationsStatusService,
@@ -17,6 +16,7 @@ import {
   syncNowService,
   updateCalendarSelectionService,
 } from "@/modules/integrations/integrations.service";
+import { CallbackError } from "@/modules/integrations/oauth-state";
 
 export const GOOGLE_OAUTH_COOKIE = "avenoir_gcal_oauth";
 const COOKIE_PATH = "/api/v1/integrations/google";
