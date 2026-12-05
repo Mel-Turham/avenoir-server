@@ -10,6 +10,7 @@ import {
 import { completeGoogleCalendarConnect } from "@/modules/integrations/integrations.service";
 import { CallbackError, consumeOauthState, createOauthState } from "@/modules/integrations/oauth-state";
 import { countMailAccounts } from "@/modules/mail/mail.account";
+import { forgetContactPhotos } from "@/modules/mail/mail.contacts";
 import { saveOauthMailAccount } from "@/modules/mail/mail.oauth";
 import { MAX_MAIL_ACCOUNTS } from "@/modules/mail/mail.schema";
 import { startImapWatcher } from "@/modules/mail/providers/imap/imap.realtime";
@@ -49,6 +50,7 @@ const completeGmailConnect = async ({ userId, codeVerifier }: { userId: string; 
     expiresAt: grant.expiresAt,
     scopes: grant.scopes,
   });
+  forgetContactPhotos(account.id);
   if (isOnline(userId)) startImapWatcher(account);
   return account.id;
 };
