@@ -1,5 +1,5 @@
 import { resolveTxt } from "node:dns/promises";
-import { apiUrl } from "@/config/env";
+import { apiUrl, appUrl, env } from "@/config/env";
 import { fetchPublicBytes, isValidHostname } from "@/lib/network-guard";
 import { GOOGLE_DOMAINS, MICROSOFT_DOMAINS } from "@/modules/mail/mail.brands";
 import type { MailSummary } from "@/modules/mail/mail.mapper";
@@ -68,12 +68,29 @@ export const organizationDomain = (domain: string) => {
   return labels.slice(-size).join(".");
 };
 
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+};
+
+const APP_HOST = hostOf(appUrl);
+
+const APP_SENDER_DOMAIN =
+  /@([^\s>@]+)>?\s*$/.exec(env.EMAIL_FROM.trim())?.[1]?.toLowerCase().replace(/\.$/, "") ?? null;
+
+const isAppSender = (domain: string) =>
+  Boolean(APP_SENDER_DOMAIN && (domain === APP_SENDER_DOMAIN || domain.endsWith(`.${APP_SENDER_DOMAIN}`)));
+
 export const senderDomain = (address: string | null | undefined) => {
   if (!address) return null;
   const at = address.lastIndexOf("@");
   if (at < 0) return null;
   const domain = address.slice(at + 1).trim().toLowerCase().replace(/\.$/, "");
   if (!isValidHostname(domain)) return null;
+  if (APP_HOST && isValidHostname(APP_HOST) && isAppSender(domain)) return APP_HOST;
   const organization = organizationDomain(domain);
   const label = organization.split(".")[0] ?? "";
   if (
