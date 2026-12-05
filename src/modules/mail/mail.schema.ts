@@ -59,6 +59,14 @@ export const messageQuerySchema = z.strictObject({
 });
 export type MessageQuery = z.infer<typeof messageQuerySchema>;
 
+const senderEmail = z.email("Adresse e-mail invalide.").max(320, "Adresse e-mail invalide.");
+
+export const trustSenderSchema = z.strictObject({ email: senderEmail });
+export type TrustSenderInput = z.infer<typeof trustSenderSchema>;
+
+export const trustedSenderParamsSchema = z.strictObject({ email: senderEmail });
+export type TrustedSenderParams = z.infer<typeof trustedSenderParamsSchema>;
+
 export const updateMessageSchema = z
   .strictObject({
     isRead: z.boolean().optional(),

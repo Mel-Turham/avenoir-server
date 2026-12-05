@@ -75,3 +75,15 @@ export const mailAccounts = pgTable(
 
 export type MailAccount = typeof mailAccounts.$inferSelect;
 export type MailProviderName = (typeof mailProviderEnum.enumValues)[number];
+
+export const mailTrustedSenders = pgTable(
+  "mail_trusted_senders",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    email: varchar({ length: 320 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("mail_trusted_sender_unique").on(t.userId, t.email)],
+);

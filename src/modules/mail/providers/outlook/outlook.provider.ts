@@ -52,7 +52,7 @@ import {
   toFolderView,
   toMailSummary,
 } from "@/modules/mail/providers/outlook/outlook.types";
-import type { MailProvider } from "@/modules/mail/providers/provider";
+import { allowsRemoteImages, type MailProvider } from "@/modules/mail/providers/provider";
 
 const DIRECT_ATTACHMENT_LIMIT = 3_000_000;
 const UPLOAD_CHUNK_BYTES = 320 * 1024 * 12;
@@ -339,7 +339,7 @@ export const outlookProvider: MailProvider = {
     return views;
   },
 
-  getMessage: async (account, messageId, { images }) => {
+  getMessage: async (account, messageId, options) => {
     const message = await graphApi<GraphMessage>(account, messagePath(messageId), {
       query: { $select: DETAIL_FIELDS },
       prefer: [PREFER_HTML],
@@ -348,7 +348,10 @@ export const outlookProvider: MailProvider = {
     const hasCid = /cid:/i.test(html);
     const attachments = await listAttachments(account, messageId);
     const inline = hasCid ? await loadInlineImages(account, messageId, attachments, html) : null;
-    const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inline?.images });
+    const body = sanitizeMailHtml(html, {
+      allowRemoteImages: allowsRemoteImages(options, message.from?.emailAddress?.address),
+      inlineImages: inline?.images,
+    });
     const listed = attachments.filter((a) => !inline?.embedded.has(a.id));
     return {
       ...toMailSummary(message),
