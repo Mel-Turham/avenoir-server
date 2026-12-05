@@ -1,6 +1,9 @@
 # Avenoir – Backend
 
-API de [Avenoir](../front-end-avenoir), l'application qui réunit **tâches, calendrier et équipe** dans un seul espace.
+[![CI](https://github.com/Mel-Turham/server-avenoir/actions/workflows/ci.yml/badge.svg)](https://github.com/Mel-Turham/server-avenoir/actions/workflows/ci.yml)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
+API de [Avenoir](https://github.com/Mel-Turham/client-avenoir), l'application qui réunit **tâches, calendrier et équipe** dans un seul espace.
 
 Elle gère les comptes et les sessions, les espaces de travail et leurs membres, les tâches, le calendrier, la messagerie en temps réel, les notifications (in-app, email et Web Push), la synchronisation avec Google Agenda et Outlook Calendar, et un client mail multi-comptes (Outlook, IMAP/SMTP) dans l'espace personnel.
 
@@ -123,6 +126,27 @@ src/
 └── utils/        # jwt, otp, cookies, pkce
 ```
 
+## CI/CD
+
+### Intégration continue
+
+Le workflow [`ci.yml`](.github/workflows/ci.yml) tourne sur chaque pull request et chaque push sur `main` :
+
+- **Typecheck & build** : `tsc --noEmit`, `bun build`
+- **Dependency audit** : `bun audit --audit-level=high`
+- **Migrations & smoke test** : vérifie que les modèles et les migrations sont synchronisés, applique les migrations sur une base PostgreSQL vierge (deux fois, pour l'idempotence), puis démarre le serveur buildé et interroge `/health`, `/health/db` et la doc OpenAPI
+
+### Versions et tags
+
+Le workflow [`release.yml`](.github/workflows/release.yml) utilise [release-please](https://github.com/googleapis/release-please) :
+
+1. À chaque push sur `main`, il ouvre ou met à jour une pull request de release qui calcule la prochaine version à partir des commits (`fix` → patch, `feat` → mineure, `!` ou `BREAKING CHANGE` → majeure ; avant la 1.0, une rupture fait passer à la mineure suivante).
+2. Fusionner cette pull request met à jour `package.json` et `CHANGELOG.md`, crée le tag `vX.Y.Z` et publie la release GitHub.
+
+Les commits doivent donc suivre [Conventional Commits](https://www.conventionalcommits.org/fr/) : `feat(mail): …`, `fix(chat): …`, `chore(deps): …`.
+
+Le dépôt doit autoriser GitHub Actions à créer des pull requests : **Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests**.
+
 ## Licence
 
-[MIT](./LICENSE)
+[MIT](./LICENSE) © Mel Turham
