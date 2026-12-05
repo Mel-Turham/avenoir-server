@@ -43,14 +43,19 @@ const photoOf = (person: GooglePerson) => {
   }
 };
 
-const fetchPeople = async (account: MailAccount, path: string, params: Record<string, string>, key: keyof GooglePage) => {
+const PROFILE_SOURCES: [string, string][] = [
+  ["sources", "READ_SOURCE_TYPE_CONTACT"],
+  ["sources", "READ_SOURCE_TYPE_PROFILE"],
+];
+
+const fetchPeople = async (account: MailAccount, path: string, params: [string, string][], key: keyof GooglePage) => {
   const people: GooglePerson[] = [];
   let pageToken: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const url = new URL(`${PEOPLE_API}${path}`);
-    for (const [name, value] of Object.entries({ ...params, pageSize: PAGE_SIZE, ...(pageToken ? { pageToken } : {}) })) {
-      url.searchParams.set(name, value);
-    }
+    for (const [name, value] of params) url.searchParams.append(name, value);
+    url.searchParams.set("pageSize", PAGE_SIZE);
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
     const res = await fetch(url, {
       headers: { authorization: `Bearer ${await googleAccessToken(account)}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -73,10 +78,10 @@ const loadPhotos = async (account: MailAccount) => {
   const granted = new Set((account.scopes ?? "").split(/\s+/));
   const lists = await Promise.all([
     granted.has(CONTACTS_SCOPE)
-      ? fetchPeople(account, "/people/me/connections", { personFields: "emailAddresses,photos" }, "connections")
+      ? fetchPeople(account, "/people/me/connections", [["personFields", "emailAddresses,photos"], ...PROFILE_SOURCES], "connections")
       : [],
     granted.has(OTHER_CONTACTS_SCOPE)
-      ? fetchPeople(account, "/otherContacts", { readMask: "emailAddresses,photos" }, "otherContacts")
+      ? fetchPeople(account, "/otherContacts", [["readMask", "emailAddresses,photos"], ...PROFILE_SOURCES], "otherContacts")
       : [],
   ]);
   const photos = new Map<string, string>();
