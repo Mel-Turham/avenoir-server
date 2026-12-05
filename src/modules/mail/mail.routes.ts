@@ -17,6 +17,9 @@ import {
   listMessagesController,
   replyMessageController,
   sendMessageController,
+  listTrustedSendersController,
+  trustSenderController,
+  untrustSenderController,
   unifiedInboxController,
   updateAccountController,
   updateMessageController,
@@ -34,6 +37,8 @@ import {
   messageQuerySchema,
   replyMessageSchema,
   sendMessageSchema,
+  trustedSenderParamsSchema,
+  trustSenderSchema,
   unifiedInboxQuerySchema,
   updateAccountSchema,
   updateMessageSchema,
@@ -47,6 +52,13 @@ const MESSAGE = `${ACCOUNT}/messages/:messageId`;
 
 mailRouter.post("/discover", mailDiscoverLimiter, validate({ body: discoverSchema }), discoverController);
 mailRouter.get("/inbox", validate({ query: unifiedInboxQuerySchema }), unifiedInboxController);
+mailRouter.get("/trusted-senders", listTrustedSendersController);
+mailRouter.post("/trusted-senders", validate({ body: trustSenderSchema }), trustSenderController);
+mailRouter.delete(
+  "/trusted-senders/:email",
+  validate({ params: trustedSenderParamsSchema }),
+  untrustSenderController,
+);
 mailRouter.get("/accounts", listAccountsController);
 mailRouter.post("/accounts", mailAccountLimiter, validate({ body: createAccountSchema }), createAccountController);
 mailRouter.patch(

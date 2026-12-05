@@ -65,7 +65,7 @@ import {
 } from "@/modules/mail/providers/imap/imap.mapper";
 import { fetchSummary, summarize } from "@/modules/mail/providers/imap/imap.summaries";
 import { stopImapWatcher } from "@/modules/mail/providers/imap/imap.realtime";
-import type { MailProvider } from "@/modules/mail/providers/provider";
+import { allowsRemoteImages, type MailProvider, type ReadOptions } from "@/modules/mail/providers/provider";
 
 const MB = 1024 * 1024;
 const MAX_SOURCE_BYTES = 40 * MB;
@@ -259,7 +259,7 @@ const buildMessageView = async (
   path: string,
   uidValidity: bigint,
   uid: number,
-  images: boolean,
+  options: ReadOptions,
 ): Promise<MailMessageView> => {
   const { message, source } = await loadSource(client, uid);
   const parsed = await parseSource(source);
@@ -267,7 +267,10 @@ const buildMessageView = async (
   const summary: MailSummary = toImapSummary(message, path, uidValidity, preview);
   const html = parsed.html || parsed.textAsHtml || textToHtml(parsed.text ?? "");
   const inline = inlineImages(parsed, html);
-  const body = sanitizeMailHtml(html, { allowRemoteImages: images, inlineImages: inline.images });
+  const body = sanitizeMailHtml(html, {
+    allowRemoteImages: allowsRemoteImages(options, message.envelope?.from?.[0]?.address),
+    inlineImages: inline.images,
+  });
   const attachments = attachmentViews(parsed, inline.embedded);
   return {
     ...summary,
@@ -437,14 +440,14 @@ export const imapProvider: MailProvider = {
       }
     }),
 
-  getMessage: (account, messageId, { images }) =>
+  getMessage: (account, messageId, options) =>
     withImap(account, (client) =>
       withMessage(client, messageId, true, (ref) =>
-        buildMessageView(client, ref.path, BigInt(ref.uidValidity), ref.uid, images),
+        buildMessageView(client, ref.path, BigInt(ref.uidValidity), ref.uid, options),
       ),
     ),
 
-  getThread: (account, messageId, { images }) =>
+  getThread: (account, messageId, options) =>
     withImap(account, async (client, entry) => {
       const ref = decodeMessageId(messageId);
       const origin = await withMessage(client, messageId, true, async () => {
@@ -470,7 +473,7 @@ export const imapProvider: MailProvider = {
         try {
           for (const hit of group) {
             if (mailbox.uidValidity !== hit.uidValidity) continue;
-            const view = await buildMessageView(client, path, hit.uidValidity, hit.uid, images).catch((err) => {
+            const view = await buildMessageView(client, path, hit.uidValidity, hit.uid, options).catch((err) => {
               if (err instanceof ImapNotFoundError || err instanceof HttpError) return null;
               throw err;
             });

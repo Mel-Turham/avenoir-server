@@ -516,10 +516,19 @@ export const mailMessageSchema = mailSummarySchema.extend({
     html: z.string().describe("HTML nettoyé côté serveur, à afficher dans une iframe `sandbox`"),
     remoteImagesBlocked: z
       .boolean()
-      .describe("Des images distantes ont été retirées ; rechargez avec `images=true` pour les afficher"),
+      .describe(
+        "Des images distantes ont été retirées ; rechargez avec `images=true` pour les afficher, ou faites confiance à l'expéditeur avec `POST /users/me/mail/trusted-senders`",
+      ),
   }),
   attachments: z.array(mailAttachmentSchema),
+  senderTrusted: z
+    .boolean()
+    .describe("L'expéditeur est dans les expéditeurs de confiance : ses images distantes s'affichent toujours"),
 });
+
+export const mailTrustSenderSchema = z.object({ email: z.email().describe("Adresse de l'expéditeur") });
+
+export const mailTrustedSenderParamsSchema = z.object({ email: z.email().describe("Adresse de l'expéditeur") });
 
 export const mailFolderSchema = z.object({
   id: z.string(),

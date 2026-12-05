@@ -19,11 +19,14 @@ import type {
   MessageQuery,
   ReplyMessageInput,
   SendMessageInput,
+  TrustedSenderParams,
+  TrustSenderInput,
   UnifiedInboxQuery,
   UpdateAccountInput,
   UpdateMessageInput,
 } from "@/modules/mail/mail.schema";
 import { discoverMailSettings } from "@/modules/mail/mail.discovery";
+import { listTrustedSendersService, trustSenderService, untrustSenderService } from "@/modules/mail/mail.trusted";
 import { unifiedInboxService } from "@/modules/mail/mail.unified";
 import {
   createAccountService,
@@ -179,4 +182,17 @@ export const forwardMessageController = async (req: Request<MessageParams>, res:
     ),
     202,
   );
+};
+
+export const listTrustedSendersController = async (req: Request, res: Response) => {
+  return sendSuccessResponse(res, await listTrustedSendersService(currentUserId(req)));
+};
+
+export const trustSenderController = async (req: Request<unknown, unknown, TrustSenderInput>, res: Response) => {
+  return sendSuccessResponse(res, await trustSenderService(currentUserId(req), req.body.email));
+};
+
+export const untrustSenderController = async (req: Request<TrustedSenderParams>, res: Response) => {
+  await untrustSenderService(currentUserId(req), req.params.email);
+  return res.status(204).end();
 };

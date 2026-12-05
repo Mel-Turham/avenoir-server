@@ -141,6 +141,13 @@
       "when": 1796405307774,
       "tag": "0019_outlook_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796430699299,
+      "tag": "0020_mail_trusted_senders",
+      "breakpoints": true
     }
   ]
 }

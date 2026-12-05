@@ -12,7 +12,8 @@ import {
 } from "@/modules/mail/mail.account";
 import { brandOf } from "@/modules/mail/mail.brands";
 import { decorateSender, decorateSenders } from "@/modules/mail/mail.senders";
-import type { MailAccountSettings, MailAccountView } from "@/modules/mail/mail.mapper";
+import { normalizeSender, trustedSendersOf } from "@/modules/mail/mail.trusted";
+import type { MailAccountSettings, MailAccountView, MailMessageView } from "@/modules/mail/mail.mapper";
 import {
   type DeleteMessageQuery,
   type FoldersQuery,
@@ -121,15 +122,24 @@ export const listMessagesService = (userId: string, accountId: string, query: Li
     return { ...page, messages: await decorateSenders(userId, page.messages) };
   });
 
+const withTrust = <T extends MailMessageView>(trusted: ReadonlySet<string>, message: T) => ({
+  ...message,
+  senderTrusted: Boolean(message.from && trusted.has(normalizeSender(message.from.email))),
+});
+
 export const getMessageService = (userId: string, accountId: string, messageId: string, query: MessageQuery) =>
-  withAccount(userId, accountId, MESSAGE_NOT_FOUND, async (provider, account) => ({
-    message: await decorateSender(userId, await provider.getMessage(account, messageId, query)),
-  }));
+  withAccount(userId, accountId, MESSAGE_NOT_FOUND, async (provider, account) => {
+    const trustedSenders = await trustedSendersOf(userId);
+    const message = await provider.getMessage(account, messageId, { ...query, trustedSenders });
+    return { message: withTrust(trustedSenders, await decorateSender(userId, message)) };
+  });
 
 export const getThreadService = (userId: string, accountId: string, messageId: string, query: MessageQuery) =>
-  withAccount(userId, accountId, MESSAGE_NOT_FOUND, async (provider, account) => ({
-    messages: await decorateSenders(userId, await provider.getThread(account, messageId, query)),
-  }));
+  withAccount(userId, accountId, MESSAGE_NOT_FOUND, async (provider, account) => {
+    const trustedSenders = await trustedSendersOf(userId);
+    const messages = await provider.getThread(account, messageId, { ...query, trustedSenders });
+    return { messages: (await decorateSenders(userId, messages)).map((m) => withTrust(trustedSenders, m)) };
+  });
 
 export const updateMessageService = (
   userId: string,

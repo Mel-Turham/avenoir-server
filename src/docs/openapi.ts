@@ -19,6 +19,8 @@ import {
   mailFolderSchema,
   mailMessageSchema,
   mailLogoParamsSchema,
+  mailTrustedSenderParamsSchema,
+  mailTrustSenderSchema,
   mailSummarySchema,
   unifiedMailSchema,
   invitationSchema,
@@ -1867,6 +1869,53 @@ const operations: Operation[] = [
     params: mailLogoParamsSchema,
     ok: { description: "Image du logo" },
     errors: [404, 429],
+  },
+  {
+    method: "get",
+    path: "/users/me/mail/trusted-senders",
+    tag: "Mails",
+    summary: "Expéditeurs de confiance",
+    description:
+      "Les adresses dont les images distantes s'affichent toujours, sur tous les comptes mail et tous les appareils de l'utilisateur.",
+    auth: true,
+    ok: {
+      description: "Expéditeurs de confiance",
+      schema: success({
+        senders: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { email: { type: "string" }, createdAt: { type: "string", format: "date-time" } },
+            required: ["email", "createdAt"],
+          },
+        },
+      }),
+    },
+  },
+  {
+    method: "post",
+    path: "/users/me/mail/trusted-senders",
+    tag: "Mails",
+    summary: "Toujours afficher les images d'un expéditeur",
+    description:
+      "Ajoute l'adresse aux expéditeurs de confiance (casse ignorée) : ses mails s'ouvrent ensuite avec leurs images distantes, sans `images=true`, sur tous les comptes. Rechargez le mail ouvert pour les voir. Sans effet si l'adresse y est déjà. `422` au-delà de 1 000 adresses.",
+    auth: true,
+    body: mailTrustSenderSchema,
+    ok: {
+      description: "Expéditeur ajouté",
+      schema: success({ email: { type: "string" }, trusted: { type: "boolean" } }),
+    },
+    errors: [422],
+  },
+  {
+    method: "delete",
+    path: "/users/me/mail/trusted-senders/:email",
+    tag: "Mails",
+    summary: "Ne plus afficher automatiquement les images d'un expéditeur",
+    auth: true,
+    params: mailTrustedSenderParamsSchema,
+    ok: { status: 204, description: "Expéditeur retiré" },
+    errors: [422],
   },
   {
     method: "get",
