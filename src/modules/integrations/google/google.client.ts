@@ -13,7 +13,17 @@ export const GOOGLE_CALENDAR_SCOPES = [
   "https://www.googleapis.com/auth/calendar.app.created",
 ] as const;
 
-export const GMAIL_SCOPES = ["openid", "email", "profile", "https://mail.google.com/"] as const;
+export const CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.readonly";
+export const OTHER_CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.other.readonly";
+
+export const GMAIL_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://mail.google.com/",
+  CONTACTS_SCOPE,
+  OTHER_CONTACTS_SCOPE,
+] as const;
 
 export type GoogleScopeSet = { scopes: readonly string[]; required: readonly string[] };
 

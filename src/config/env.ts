@@ -71,6 +71,7 @@ const envSchema = z.object({
   GOOGLE_REVOKE_URL: z.url().default("https://oauth2.googleapis.com/revoke"),
   GMAIL_OAUTH_ENABLED: z.stringbool().default(false),
   GMAIL_API_URL: z.url().default("https://gmail.googleapis.com"),
+  GOOGLE_PEOPLE_API_URL: z.url().default("https://people.googleapis.com/v1"),
   INTEGRATIONS_ENCRYPTION_KEY: blankAsUndefined(z.string().optional()),
   MICROSOFT_CLIENT_ID: blankAsUndefined(z.string().optional()),
   MICROSOFT_CLIENT_SECRET: blankAsUndefined(z.string().optional()),
