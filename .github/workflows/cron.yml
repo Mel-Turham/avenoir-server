@@ -1,0 +1,24 @@
+name: Cron Job
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+
+  workflow_dispatch:
+
+jobs:
+  keep_alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Ping Render API
+        run: |
+          curl --fail \
+          --silent \
+          --show-error \
+          --max-time 90 \
+          https://api.avenoir.melturham.me/api/v1/health
+
+      - name: Success
+        run: echo "Avenoir is up and running!"
