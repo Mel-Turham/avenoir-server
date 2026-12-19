@@ -18,7 +18,7 @@ jobs:
           --silent \
           --show-error \
           --max-time 90 \
-          https://api.avenoir.melturham.me/api/v1/health
+          https://api-avenoir.melturham.me/api/v1/health
 
       - name: Success
         run: echo "Avenoir is up and running!"
