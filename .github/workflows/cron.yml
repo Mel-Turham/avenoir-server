@@ -1,24 +1,33 @@
-name: Cron Job
+name: Cron Job Avenoir
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "7,17,27,37,47,57 * * * *"
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  keep_alive:
+  keep-alive:
     runs-on: ubuntu-latest
     timeout-minutes: 2
 
     steps:
       - name: Ping Render API
         run: |
-          curl --fail \
-          --silent \
-          --show-error \
-          --max-time 90 \
-          https://api.avenoir.melturham.me/api/v1/health
+          curl \
+            --fail-with-body \
+            --silent \
+            --show-error \
+            --connect-timeout 15 \
+            --max-time 90 \
+            --output response.txt \
+            --write-out "\nHTTP Status: %{http_code}\nResponse Time: %{time_total}s\n" \
+            https://api-avenoir.melturham.me/api/v1/health
+
+          cat response.txt
 
       - name: Success
-        run: echo "Avenoir is up and running!"
+        run: echo "Avenoir API is responding!"
